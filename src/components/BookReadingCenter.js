@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import {
   actualizarLibro,
   agregarSesionManual,
@@ -96,21 +95,50 @@ export default function BookReadingCenter({ book, onReload }) {
   const [sessionNote, setSessionNote] = useState('');
   const [recoveryDuration, setRecoveryDuration] = useState('');
   const [form, setForm] = useState({});
+  const mountedRef = useRef(false);
+  const loadGenerationRef = useRef(0);
 
   const load = useCallback(async () => {
-    const [history, current] = await Promise.all([
-      obtenerSesionesDeLibro(book.uuid),
-      obtenerSesionActiva(book.uuid),
-    ]);
+    const loadId = loadGenerationRef.current + 1;
+    loadGenerationRef.current = loadId;
+    const bookUuid = book.uuid;
+    let history;
+    let current;
+    try {
+      [history, current] = await Promise.all([
+        obtenerSesionesDeLibro(bookUuid),
+        obtenerSesionActiva(bookUuid),
+      ]);
+    } catch (error) {
+      if (!mountedRef.current || loadGenerationRef.current !== loadId || book.uuid !== bookUuid) return false;
+      throw error;
+    }
+    if (!mountedRef.current || loadGenerationRef.current !== loadId || book.uuid !== bookUuid) return false;
     setSessions(history);
     setActive(current);
     setElapsed(current ? elapsedSessionSeconds(current) : 0);
+    return true;
   }, [book.uuid]);
 
-  useEffect(() => { load().catch((error) => console.error(error)); }, [load]);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      loadGenerationRef.current += 1;
+      busyRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    load().catch((error) => {
+      if (mountedRef.current) console.error(error);
+    });
+  }, [load]);
   useEffect(() => {
     if (!active || active.pausada_en) return undefined;
-    const timer = setInterval(() => setElapsed(elapsedSessionSeconds(active)), 1000);
+    const timer = setInterval(() => {
+      if (mountedRef.current) setElapsed(elapsedSessionSeconds(active));
+    }, 1000);
     return () => clearInterval(timer);
   }, [active]);
 
@@ -120,13 +148,14 @@ export default function BookReadingCenter({ book, onReload }) {
     setBusy(true);
     try {
       await action();
-      await load();
-      if (reloadParent) await onReload?.();
+      if (!mountedRef.current) return;
+      const loaded = await load();
+      if (loaded && reloadParent && mountedRef.current) await onReload?.();
     } catch (error) {
-      Alert.alert('No se pudo completar la acción', error.message);
+      if (mountedRef.current) Alert.alert('No se pudo completar la acción', error.message);
     } finally {
       busyRef.current = false;
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   }
 
