@@ -25,6 +25,12 @@ import {
   obtenerVariantesISBN,
 } from '../services/isbnService';
 import {
+  applyISBNDiagnosticEvent,
+  createISBNTrace,
+  isScannerTestVariant,
+  summarizeTrace,
+} from '../services/isbnDiagnostics';
+import {
   descartarPortadaTemporal,
   obtenerFeedbackPortada,
   optimizarYGuardarPortada,
@@ -43,7 +49,14 @@ const FORMULARIO_VACIO = {
   portada_url: null,
 };
 
-const IS_PREVIEW = Constants.expoConfig?.extra?.appVariant === 'preview';
+const APP_VARIANT = Constants.expoConfig?.extra?.appVariant;
+const IS_PREVIEW = APP_VARIANT === 'preview';
+const IS_SCANNER_TEST = isScannerTestVariant(APP_VARIANT);
+const CAMERA_DIAGNOSTIC_EMPTY = {
+  ready: false,
+  mountError: '',
+  lastEvent: 'idle',
+};
 
 function camposPersistibles(resultado) {
   return {
@@ -77,6 +90,7 @@ function mensajeParaResultado(resultado) {
 
 export default function AltaLibroScreen() {
   const scanLock = useRef(false);
+  const diagnosticAttemptRef = useRef(0);
   const { scrollRef: formScrollRef, keyboardHeight, onInputFocus, onScroll } = useKeyboardAwareScroll();
   const isMountedRef = useRef(false);
   const searchControllerRef = useRef(null);
@@ -95,6 +109,8 @@ export default function AltaLibroScreen() {
   const [focusedField, setFocusedField] = useState(null);
   const [mensaje, setMensaje] = useState('Alinea el código ISBN dentro del marco');
   const [formulario, setFormulario] = useState(FORMULARIO_VACIO);
+  const [isbnDiagnostics, setIsbnDiagnostics] = useState([]);
+  const [cameraDiagnostic, setCameraDiagnostic] = useState(CAMERA_DIAGNOSTIC_EMPTY);
 
   useFocusEffect(useCallback(() => {
     isMountedRef.current = true;
@@ -122,6 +138,26 @@ export default function AltaLibroScreen() {
     setCodigoDetectado(null);
     setFormulario(FORMULARIO_VACIO);
     setMensaje('Alinea el código ISBN dentro del marco');
+  }
+
+  function registrarTrazaInicial(trace) {
+    if (!IS_SCANNER_TEST) return;
+    console.log('[ISBN_PIPELINE_DIAGNOSTIC]', JSON.stringify({ stage: 'camera_event', ...trace }));
+    setIsbnDiagnostics((actuales) => [trace, ...actuales].slice(0, 3));
+  }
+
+  function registrarEventoDiagnostico(attempt, event) {
+    if (!IS_SCANNER_TEST) return;
+    console.log('[ISBN_PIPELINE_DIAGNOSTIC]', JSON.stringify({ attempt, ...event }));
+    setIsbnDiagnostics((actuales) => actuales.map((trace) => (
+      trace.attempt === attempt ? applyISBNDiagnosticEvent(trace, event) : trace
+    )));
+  }
+
+  function registrarCamaraDiagnostico(event) {
+    if (!IS_SCANNER_TEST) return;
+    console.log('[ISBN_CAMERA_DIAGNOSTIC]', JSON.stringify(event));
+    setCameraDiagnostic((actual) => ({ ...actual, ...event }));
   }
 
   function seleccionarModo(nuevoModo) {
@@ -157,7 +193,19 @@ export default function AltaLibroScreen() {
   const detectarISBN = useCallback(async ({ type, data }) => {
     if (scanLock.current) return;
     const isbn = normalizarISBN(data);
-    if (!isbn || obtenerVariantesISBN(isbn).length === 0) {
+    const variantes = obtenerVariantesISBN(isbn);
+    const diagnosticAttempt = diagnosticAttemptRef.current + 1;
+    const trace = createISBNTrace({
+      attempt: diagnosticAttempt,
+      event: { type, data },
+      normalizedISBN: isbn,
+      variants: variantes,
+    });
+    if (IS_SCANNER_TEST) {
+      diagnosticAttemptRef.current = diagnosticAttempt;
+      registrarTrazaInicial(trace);
+    }
+    if (!isbn || variantes.length === 0) {
       setCodigoDetectado({ type, data, isbn: null });
       setMensaje('El código detectado no es un ISBN válido. Sigue apuntando a otro código.');
       return;
@@ -180,7 +228,12 @@ export default function AltaLibroScreen() {
         return;
       }
 
-      const resultado = await buscarLibroPorISBN(isbn, { signal: controller.signal });
+      const resultado = await buscarLibroPorISBN(isbn, {
+        signal: controller.signal,
+        onDiagnostic: IS_SCANNER_TEST
+          ? (event) => registrarEventoDiagnostico(diagnosticAttempt, event)
+          : undefined,
+      });
       if (!isMountedRef.current || controller.signal.aborted) return;
       if (resultado.status !== 'found') {
         const feedback = mensajeParaResultado(resultado);
@@ -199,9 +252,18 @@ export default function AltaLibroScreen() {
       const encontrado = camposPersistibles(resultado);
       setFormulario(encontrado);
       setConfirmando(true);
+      registrarEventoDiagnostico(diagnosticAttempt, {
+        stage: 'form_state',
+        formISBN: encontrado.isbn,
+        displayedISBN: encontrado.isbn,
+      });
       setMensaje(`ISBN ${isbn} · ${resultado.fuentes.join(' + ')}`);
     } catch (error) {
       if (!isMountedRef.current || controller.signal.aborted) return;
+      registrarEventoDiagnostico(diagnosticAttempt, {
+        stage: 'error',
+        error: error?.message || 'Error de búsqueda',
+      });
       console.error(error);
       Alert.alert('Error de búsqueda', 'No fue posible consultar los catálogos.', [
         { text: 'Reintentar', style: 'cancel', onPress: limpiarEscaner },
@@ -391,6 +453,24 @@ export default function AltaLibroScreen() {
     }
   }
 
+  function PanelDiagnosticoISBN() {
+    if (!IS_SCANNER_TEST) return null;
+    const trace = isbnDiagnostics[0];
+    const cameraLines = [
+      `Cámara: focus=${isFocused ? 'sí' : 'no'} loading=${loading ? 'sí' : 'no'} paused=${paused ? 'sí' : 'no'}`,
+      `Permiso=${permission?.granted ? 'granted' : 'no'} torch=${torchEnabled ? 'on' : 'off'} ready=${cameraDiagnostic.ready ? 'sí' : 'no'}`,
+      `Evento cámara: ${cameraDiagnostic.lastEvent}${cameraDiagnostic.mountError ? ` · ${cameraDiagnostic.mountError}` : ''}`,
+    ];
+    return (
+      <View style={styles.diagnosticPanel} pointerEvents="none">
+        <Text style={styles.diagnosticTitle}>DIAGNÓSTICO SCANNER TEST</Text>
+        {[...cameraLines, ...summarizeTrace(trace)].map((line, index) => (
+          <Text key={`${index}-${line}`} style={styles.diagnosticText}>{line}</Text>
+        ))}
+      </View>
+    );
+  }
+
   function FormularioLibro({ permitePortadaLocal = false }) {
     return (
       <ScrollView
@@ -404,6 +484,7 @@ export default function AltaLibroScreen() {
         automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
         showsVerticalScrollIndicator={false}
       >
+        <PanelDiagnosticoISBN />
         {formulario.portada_url ? (
           <Image source={{ uri: formulario.portada_url }} style={styles.cover} />
         ) : (
@@ -481,6 +562,16 @@ export default function AltaLibroScreen() {
             facing="back"
             enableTorch={torchEnabled}
             zoom={0.05}
+            onCameraReady={() => registrarCamaraDiagnostico({
+              ready: true,
+              mountError: '',
+              lastEvent: 'camera_ready',
+            })}
+            onMountError={(event) => registrarCamaraDiagnostico({
+              ready: false,
+              mountError: event?.message || 'mount_error',
+              lastEvent: 'mount_error',
+            })}
             onBarcodeScanned={paused ? undefined : detectarISBN}
             barcodeScannerSettings={{ barcodeTypes: ['ean13'] }}
           />
@@ -512,6 +603,7 @@ export default function AltaLibroScreen() {
                   ) : null}
                 </View>
               </View>
+              <PanelDiagnosticoISBN />
             </>
           )}
         </View>
@@ -594,6 +686,9 @@ const styles = StyleSheet.create({
   messageBox: { flexDirection: 'row', alignItems: 'center', gap: Theme.spacing.sm, padding: Theme.spacing.lg, marginTop: Theme.spacing.xl, backgroundColor: Theme.colors.overlay, borderWidth: 1, borderColor: Theme.colors.strokeStrong, borderRadius: Theme.radii.sm },
   messageCopy: { flexShrink: 1, gap: Theme.spacing.xs },
   detectedCode: { color: Theme.colors.accentBright, fontFamily: Theme.typography.families.interfaceMedium, ...Theme.typography.label, textAlign: 'center' },
+  diagnosticPanel: { width: '100%', maxWidth: 360, gap: 3, padding: Theme.spacing.sm, marginTop: Theme.spacing.sm, marginBottom: Theme.spacing.sm, backgroundColor: Theme.colors.overlay, borderWidth: 1, borderColor: Theme.colors.accentStroke, borderRadius: Theme.radii.sm },
+  diagnosticTitle: { color: Theme.colors.accentBright, fontFamily: Theme.typography.families.interfaceSemiBold, ...Theme.typography.label },
+  diagnosticText: { color: Theme.colors.textSecondary, fontFamily: Theme.typography.families.interface, fontSize: 10, lineHeight: 14 },
   loadingBox: { alignItems: 'center', gap: Theme.spacing.lg, padding: Theme.spacing.xxl, backgroundColor: Theme.colors.surface, borderWidth: 1, borderColor: Theme.colors.stroke, borderRadius: Theme.radii.md },
   loadingText: { color: Theme.colors.textPrimary, fontFamily: Theme.typography.families.interface, ...Theme.typography.body, textAlign: 'center' },
   help: { color: Theme.colors.textSecondary, fontFamily: Theme.typography.families.interface, ...Theme.typography.body, textAlign: 'center' },

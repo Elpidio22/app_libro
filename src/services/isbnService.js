@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { createProviderDiagnostic } from './isbnDiagnostics';
 
 const GOOGLE_BOOKS_URL = 'https://www.googleapis.com/books/v1/volumes';
 const OPEN_LIBRARY_BOOKS_URL = 'https://openlibrary.org/api/books';
@@ -88,6 +89,15 @@ function texto(value) {
   if (Array.isArray(value)) return value.map(texto).filter(Boolean).join(', ');
   if (value === null || value === undefined) return '';
   return String(value).trim();
+}
+
+function emitirDiagnostico(handler, event) {
+  if (typeof handler !== 'function') return;
+  handler(event);
+}
+
+function isbnDiagnostico(identificadores) {
+  return identificadores.map((value) => normalizarISBN(value) || texto(value)).filter(Boolean).join(', ');
 }
 
 function enteroComoTexto(value) {
@@ -202,43 +212,77 @@ function clasificarError(error, fuente) {
   return { fuente, codigo, mensaje: texto(error?.message) || 'Error al consultar el catálogo.' };
 }
 
-async function consultarGoogle(variantes, { client, signal, timeout, apiKey }) {
-  const resultados = await Promise.allSettled(variantes.map((isbn) => client.get(GOOGLE_BOOKS_URL, {
-    params: {
-      q: `isbn:${isbn}`,
-      printType: 'books',
-      maxResults: 5,
-      ...(apiKey ? { key: apiKey } : {}),
-    },
-    timeout,
-    signal,
-  })));
+async function consultarGoogle(variantes, { client, signal, timeout, apiKey, onDiagnostic }) {
+  const resultados = await Promise.allSettled(variantes.map((isbn) => {
+    emitirDiagnostico(onDiagnostic, createProviderDiagnostic({
+      stage: 'provider_request',
+      provider: 'Google Books',
+      requestedISBN: isbn,
+    }));
+    return client.get(GOOGLE_BOOKS_URL, {
+      params: {
+        q: `isbn:${isbn}`,
+        printType: 'books',
+        maxResults: 5,
+        ...(apiKey ? { key: apiKey } : {}),
+      },
+      timeout,
+      signal,
+    });
+  }));
   const candidatos = [];
   const errores = [];
-  resultados.forEach((resultado) => {
+  resultados.forEach((resultado, index) => {
+    const requestedISBN = variantes[index] || '';
     if (resultado.status === 'rejected') errores.push(clasificarError(resultado.reason, 'Google Books'));
     else for (const item of resultado.value?.data?.items || []) {
       const candidato = candidatoGoogle(item, variantes);
+      const info = item?.volumeInfo;
+      const identificadores = (info?.industryIdentifiers || [])
+        .filter((entry) => entry?.type === 'ISBN_10' || entry?.type === 'ISBN_13')
+        .map((entry) => entry.identifier);
+      emitirDiagnostico(onDiagnostic, createProviderDiagnostic({
+        stage: 'provider_response',
+        provider: 'Google Books',
+        requestedISBN,
+        returnedISBN: isbnDiagnostico(identificadores),
+        title: texto(info?.title),
+        accepted: Boolean(candidato),
+      }));
       if (candidato) candidatos.push(candidato);
     }
   });
   return { candidatos, errores };
 }
 
-async function consultarOpenLibrary(variantes, { client, signal, timeout }) {
+async function consultarOpenLibrary(variantes, { client, signal, timeout, onDiagnostic }) {
   const solicitudes = variantes.flatMap((isbn) => [
-    client.get(OPEN_LIBRARY_BOOKS_URL, {
-      params: { bibkeys: `ISBN:${isbn}`, format: 'json', jscmd: 'data' }, timeout, signal,
-    }).then((response) => ({ tipo: 'directo', isbn, data: response.data })),
-    client.get(OPEN_LIBRARY_SEARCH_URL, {
-      params: {
-        isbn,
-        limit: 5,
-        fields: 'key,title,author_name,isbn,number_of_pages_median,cover_i,publisher,first_publish_year,language',
-      },
-      timeout,
-      signal,
-    }).then((response) => ({ tipo: 'busqueda', isbn, data: response.data })),
+    (() => {
+      emitirDiagnostico(onDiagnostic, createProviderDiagnostic({
+        stage: 'provider_request',
+        provider: 'Open Library',
+        requestedISBN: isbn,
+      }));
+      return client.get(OPEN_LIBRARY_BOOKS_URL, {
+        params: { bibkeys: `ISBN:${isbn}`, format: 'json', jscmd: 'data' }, timeout, signal,
+      }).then((response) => ({ tipo: 'directo', isbn, data: response.data }));
+    })(),
+    (() => {
+      emitirDiagnostico(onDiagnostic, createProviderDiagnostic({
+        stage: 'provider_request',
+        provider: 'Open Library',
+        requestedISBN: isbn,
+      }));
+      return client.get(OPEN_LIBRARY_SEARCH_URL, {
+        params: {
+          isbn,
+          limit: 5,
+          fields: 'key,title,author_name,isbn,number_of_pages_median,cover_i,publisher,first_publish_year,language',
+        },
+        timeout,
+        signal,
+      }).then((response) => ({ tipo: 'busqueda', isbn, data: response.data }));
+    })(),
   ]);
   const resultados = await Promise.allSettled(solicitudes);
   const candidatos = [];
@@ -251,27 +295,61 @@ async function consultarOpenLibrary(variantes, { client, signal, timeout }) {
     if (resultado.value.tipo === 'directo') {
       const info = resultado.value.data?.[`ISBN:${resultado.value.isbn}`];
       const candidato = candidatoOpenLibraryDirect(info, variantes);
+      if (info) {
+        emitirDiagnostico(onDiagnostic, createProviderDiagnostic({
+          stage: 'provider_response',
+          provider: 'Open Library',
+          requestedISBN: resultado.value.isbn,
+          returnedISBN: isbnDiagnostico(identificadoresOpenLibrary(info)),
+          title: texto(info?.title),
+          accepted: Boolean(candidato),
+        }));
+      }
       if (candidato) candidatos.push(candidato);
       return;
     }
     for (const info of resultado.value.data?.docs || []) {
       const candidato = candidatoOpenLibrarySearch(info, variantes);
+      emitirDiagnostico(onDiagnostic, createProviderDiagnostic({
+        stage: 'provider_response',
+        provider: 'Open Library',
+        requestedISBN: resultado.value.isbn,
+        returnedISBN: isbnDiagnostico(identificadoresOpenLibrary(info)),
+        title: texto(info?.title),
+        accepted: Boolean(candidato),
+      }));
       if (candidato) candidatos.push(candidato);
     }
   });
   return { candidatos, errores };
 }
 
-async function consultarMercadoLibre(variantes, { client, signal, timeout }) {
-  const resultados = await Promise.allSettled(variantes.map((isbn) => client.get(MERCADO_LIBRE_URL, {
-    params: { q: isbn, limit: 5 }, timeout, signal,
-  })));
+async function consultarMercadoLibre(variantes, { client, signal, timeout, onDiagnostic }) {
+  const resultados = await Promise.allSettled(variantes.map((isbn) => {
+    emitirDiagnostico(onDiagnostic, createProviderDiagnostic({
+      stage: 'provider_request',
+      provider: 'Mercado Libre',
+      requestedISBN: isbn,
+    }));
+    return client.get(MERCADO_LIBRE_URL, {
+      params: { q: isbn, limit: 5 }, timeout, signal,
+    });
+  }));
   const candidatos = [];
   const errores = [];
-  resultados.forEach((resultado) => {
+  resultados.forEach((resultado, index) => {
+    const requestedISBN = variantes[index] || '';
     if (resultado.status === 'rejected') errores.push(clasificarError(resultado.reason, 'Mercado Libre'));
     else for (const item of resultado.value?.data?.results || []) {
       const candidato = candidatoMercadoLibre(item, variantes);
+      emitirDiagnostico(onDiagnostic, createProviderDiagnostic({
+        stage: 'provider_response',
+        provider: 'Mercado Libre',
+        requestedISBN,
+        returnedISBN: isbnDiagnostico(isbnDesdeAtributosMercadoLibre(item)),
+        title: texto(item?.title),
+        accepted: Boolean(candidato),
+      }));
       if (candidato) candidatos.push(candidato);
     }
   });
@@ -320,10 +398,12 @@ export async function buscarLibroPorISBN(value, options = {}) {
     signal: options.signal,
     timeout: options.timeout || REQUEST_TIMEOUT,
     apiKey: options.apiKey ?? process.env.EXPO_PUBLIC_GOOGLE_BOOKS_API_KEY,
+    onDiagnostic: options.onDiagnostic,
   };
   if (config.signal?.aborted) {
     return { status: STATUS.CANCELED, isbn, variantes, data: null, fuentes: [], errores: [] };
   }
+  emitirDiagnostico(config.onDiagnostic, { stage: 'service_request', isbn });
 
   const principales = await Promise.allSettled([
     consultarGoogle(variantes, config),
