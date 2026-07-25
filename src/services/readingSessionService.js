@@ -10,6 +10,7 @@ export const SESSION_ORIGINS = Object.freeze({
 });
 
 export const MAX_SESSION_SECONDS = 12 * 60 * 60;
+export const LONG_ACTIVE_SESSION_MESSAGE = 'La sesion permanecio activa mas de 12 horas. Indica cuanto tiempo leiste realmente para poder guardarla.';
 export const FUTURE_SESSION_ERROR_MESSAGE = 'La fecha y hora de la sesiÃ³n no pueden estar en el futuro.';
 
 export function normalizeLocalDate(value) {
@@ -77,6 +78,11 @@ export function validateDurationSeconds(value) {
   if (!Number.isInteger(duration) || duration <= 0) throw new Error('La duración debe ser mayor que cero.');
   if (duration > MAX_SESSION_SECONDS) throw new Error('La duración no puede superar 12 horas.');
   return duration;
+}
+
+export function isLongSessionDuration(value) {
+  const duration = Number(value);
+  return Number.isFinite(duration) && duration > MAX_SESSION_SECONDS;
 }
 
 export function elapsedSessionSeconds(session, now = new Date()) {

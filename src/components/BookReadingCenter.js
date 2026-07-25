@@ -11,6 +11,7 @@ import {
   editarSesionLectura,
   eliminarSesionLectura,
   guardarSesionActiva,
+  guardarSesionActivaConDuracionCorregida,
   iniciarSesionLectura,
   obtenerSesionActiva,
   obtenerSesionesDeLibro,
@@ -19,8 +20,11 @@ import {
 } from '../database';
 import {
   elapsedSessionSeconds,
+  isLongSessionDuration,
+  LONG_ACTIVE_SESSION_MESSAGE,
+  MAX_SESSION_SECONDS,
   readingCalendarDays,
-  SESSION_STATES,
+  validateDurationSeconds,
 } from '../services/readingSessionService';
 import { Theme } from '../constants/theme';
 import { PremiumCard } from './PremiumUI';
@@ -90,6 +94,7 @@ export default function BookReadingCenter({ book, onReload }) {
   const [datesVisible, setDatesVisible] = useState(false);
   const [finalPage, setFinalPage] = useState(String(book.pagina_actual ?? 0));
   const [sessionNote, setSessionNote] = useState('');
+  const [recoveryDuration, setRecoveryDuration] = useState('');
   const [form, setForm] = useState({});
 
   const load = useCallback(async () => {
@@ -167,6 +172,67 @@ export default function BookReadingCenter({ book, onReload }) {
       estado: item.estado,
     });
     setEditSession(item);
+  }
+
+  function openCloseSession(seconds = elapsed) {
+    setElapsed(Math.max(0, Number(seconds) || 0));
+    setFinalPage(String(book.pagina_actual));
+    setSessionNote('');
+    setRecoveryDuration('');
+    setCloseVisible(true);
+  }
+
+  function parseRecoveryDurationSeconds() {
+    const raw = String(recoveryDuration || '').trim();
+    if (!/^\d+$/.test(raw)) throw new Error('La duraciÃ³n debe ser mayor que cero y no superar las 12 horas.');
+    return validateDurationSeconds(Number(raw) * 60);
+  }
+
+  function stopActiveSession() {
+    locked(async () => {
+      const seconds = elapsedSessionSeconds(active);
+      if (isLongSessionDuration(seconds)) {
+        openCloseSession(seconds);
+        return;
+      }
+      const paused = await pausarSesionLectura(book.uuid);
+      setActive(paused);
+      openCloseSession(paused.duracion_segundos);
+    }, { reloadParent: false });
+  }
+
+  function saveActiveSession() {
+    const requiresRecovery = isLongSessionDuration(elapsed);
+    let correctedDuration = null;
+    if (requiresRecovery) {
+      try {
+        correctedDuration = parseRecoveryDurationSeconds();
+      } catch (error) {
+        Alert.alert('DuraciÃ³n invÃ¡lida', error.message);
+        return;
+      }
+    }
+    locked(async () => {
+      if (requiresRecovery) {
+        await guardarSesionActivaConDuracionCorregida(book.uuid, Number(finalPage), correctedDuration, sessionNote);
+      } else {
+        await guardarSesionActiva(book.uuid, Number(finalPage), sessionNote);
+      }
+      setCloseVisible(false);
+      setRecoveryDuration('');
+    });
+  }
+
+  function continueReadingFromClose() {
+    if (!active?.pausada_en) {
+      setCloseVisible(false);
+      return;
+    }
+    locked(async () => {
+      await reanudarSesionLectura(book.uuid);
+      setCloseVisible(false);
+      setRecoveryDuration('');
+    });
   }
 
   function persistManual(updateStart) {
@@ -289,9 +355,12 @@ export default function BookReadingCenter({ book, onReload }) {
               {!active ? (
                 <Pressable disabled={busy} onPress={() => locked(() => iniciarSesionLectura(book.uuid, Number(book.pagina_actual)))} style={styles.primaryButton}><Text style={styles.primaryButtonText}>INICIAR SESIÓN</Text></Pressable>
               ) : active.pausada_en ? (
-                <Pressable disabled={busy} onPress={() => locked(() => reanudarSesionLectura(book.uuid))} style={styles.primaryButton}><Text style={styles.primaryButtonText}>SEGUIR LEYENDO</Text></Pressable>
+                <>
+                  <Pressable disabled={busy} onPress={() => openCloseSession(active.duracion_acumulada_segundos)} style={styles.primaryButton}><Text style={styles.primaryButtonText}>CERRAR SESION</Text></Pressable>
+                  <Pressable disabled={busy} onPress={() => locked(() => reanudarSesionLectura(book.uuid))} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>SEGUIR LEYENDO</Text></Pressable>
+                </>
               ) : (
-                <Pressable disabled={busy} onPress={() => locked(async () => { const paused = await pausarSesionLectura(book.uuid); setActive(paused); setElapsed(paused.duracion_segundos); setFinalPage(String(book.pagina_actual)); setSessionNote(''); setCloseVisible(true); }, { reloadParent: false })} style={styles.primaryButton}><Text style={styles.primaryButtonText}>DETENER SESIÓN</Text></Pressable>
+                <Pressable disabled={busy} onPress={stopActiveSession} style={styles.primaryButton}><Text style={styles.primaryButtonText}>DETENER SESION</Text></Pressable>
               )}
               <Pressable onPress={openManual} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>AGREGAR SESIÓN MANUAL</Text></Pressable>
             </View>
@@ -319,13 +388,25 @@ export default function BookReadingCenter({ book, onReload }) {
       {tab === 'Notas' ? <PremiumCard><Text style={styles.sectionTitle}>Notas del libro</Text><Text style={styles.note}>{book.notas || 'Todavía no escribiste notas para este libro.'}</Text></PremiumCard> : null}
       {tab === 'Ficha' ? <PremiumCard><Text style={styles.sectionTitle}>Ficha técnica</Text><Text style={styles.rowText}>ISBN: {book.isbn || 'No registrado'}</Text><Text style={styles.rowText}>Autor: {book.autor || 'No registrado'}</Text><Text style={styles.rowText}>Páginas: {book.paginas_totales || 'No registradas'}</Text><Text style={styles.rowText}>Agregado: {dateLabel(String(book.fecha_agregado || '').slice(0, 10))}</Text><Text style={styles.rowText}>Estado: {book.estado}</Text></PremiumCard> : null}
 
-      <Modal visible={closeVisible} transparent animationType="slide" onRequestClose={() => {}}>
+      <Modal visible={closeVisible} transparent animationType="slide" onRequestClose={() => setCloseVisible(false)}>
         <View style={styles.overlay}><ScrollView style={styles.sheet}><Text style={styles.modalTitle}>Cerrar sesión</Text><Text style={styles.primary}>{book.titulo}</Text><Text style={styles.timer}>{duration(elapsed)}</Text><Text style={styles.secondary}>Página inicial: {active?.pagina_inicio}</Text>
+          {isLongSessionDuration(elapsed) ? (
+            <View style={styles.warningBox}>
+              <Text style={styles.warningText}>{LONG_ACTIVE_SESSION_MESSAGE}</Text>
+              <Field
+                label={`Duracion efectiva (minutos, max. ${Math.round(MAX_SESSION_SECONDS / 60)})`}
+                value={recoveryDuration}
+                onChangeText={(value) => setRecoveryDuration(value.replace(/\D/g, ''))}
+                keyboardType="number-pad"
+              />
+            </View>
+          ) : null}
           <Field label="Página final" value={finalPage} onChangeText={(value) => setFinalPage(value.replace(/\D/g, ''))} keyboardType="number-pad" />
           <Field label="Nota opcional" value={sessionNote} onChangeText={setSessionNote} multiline />
-          <Pressable onPress={() => locked(async () => { await guardarSesionActiva(book.uuid, Number(finalPage), sessionNote); setCloseVisible(false); })} style={styles.primaryButton}><Text style={styles.primaryButtonText}>GUARDAR SESIÓN</Text></Pressable>
-          <Pressable onPress={() => locked(async () => { await reanudarSesionLectura(book.uuid); setCloseVisible(false); })} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>SEGUIR LEYENDO</Text></Pressable>
-          <Pressable onPress={() => locked(async () => { await completarSesionDespues(book.uuid, sessionNote); setCloseVisible(false); })} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>COMPLETAR DESPUÉS</Text></Pressable>
+          <Pressable onPress={saveActiveSession} style={styles.primaryButton}><Text style={styles.primaryButtonText}>GUARDAR SESION</Text></Pressable>
+          <Pressable onPress={continueReadingFromClose} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>SEGUIR LEYENDO</Text></Pressable>
+          {!isLongSessionDuration(elapsed) ? <Pressable onPress={() => locked(async () => { await completarSesionDespues(book.uuid, sessionNote); setCloseVisible(false); })} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>COMPLETAR DESPUES</Text></Pressable> : null}
+          <Pressable onPress={() => setCloseVisible(false)} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>CANCELAR CIERRE</Text></Pressable>
           <Pressable onPress={confirmDiscardActive} style={styles.secondaryButton}><Text style={[styles.secondaryButtonText, styles.danger]}>DESCARTAR SESIÓN</Text></Pressable>
         </ScrollView></View>
       </Modal>
@@ -370,6 +451,8 @@ const styles = StyleSheet.create({
   primary: { marginTop: Theme.spacing.sm, color: Theme.colors.textPrimary, fontFamily: Theme.typography.families.interface, ...Theme.typography.body },
   secondary: { marginTop: Theme.spacing.xs, color: Theme.colors.textSecondary, fontFamily: Theme.typography.families.interface, ...Theme.typography.secondary },
   hint: { marginTop: Theme.spacing.md, color: Theme.colors.warning, fontFamily: Theme.typography.families.interface, ...Theme.typography.secondary },
+  warningBox: { marginTop: Theme.spacing.md, padding: Theme.spacing.md, borderWidth: 1, borderColor: Theme.colors.warning, borderRadius: Theme.radii.md, backgroundColor: Theme.colors.surfaceElevated },
+  warningText: { color: Theme.colors.warning, fontFamily: Theme.typography.families.interface, ...Theme.typography.secondary },
   metrics: { flexDirection: 'row', flexWrap: 'wrap', gap: Theme.spacing.sm, marginVertical: Theme.spacing.lg },
   metric: { width: '47%', padding: Theme.spacing.md, borderRadius: Theme.radii.md, backgroundColor: Theme.colors.surfaceElevated },
   metricValue: { color: Theme.colors.accentBright, fontFamily: Theme.typography.families.interfaceSemiBold, fontSize: 16 },

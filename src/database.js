@@ -26,6 +26,7 @@ import {
   calculateReadPages,
   buildLocalSessionInstant,
   elapsedSessionSeconds,
+  isLongSessionDuration,
   normalizeLocalTime,
   normalizeLocalDate,
   SESSION_STATES,
@@ -1029,7 +1030,13 @@ export async function reanudarSesionLectura(libroUuid) {
   return obtenerSesionActiva(libroUuid);
 }
 
-async function cerrarSesionActiva(libroUuid, { paginaFinal = null, nota = null, pendiente = false } = {}) {
+async function cerrarSesionActiva(libroUuid, {
+  paginaFinal = null,
+  nota = null,
+  pendiente = false,
+  duracionCorregidaSegundos = null,
+  now = new Date(),
+} = {}) {
   const db = await getDatabase();
   let resultado;
   await db.withExclusiveTransactionAsync(async (tx) => {
@@ -1039,8 +1046,18 @@ async function cerrarSesionActiva(libroUuid, { paginaFinal = null, nota = null, 
       String(libroUuid)
     );
     if (!libro || !sesion) throw new Error('No hay una sesión activa para guardar.');
-    const ahora = new Date();
-    const duracion = validateDurationSeconds(Math.max(1, elapsedSessionSeconds(sesion, ahora)));
+    const ahora = now instanceof Date ? now : new Date(now);
+    if (!Number.isFinite(ahora.getTime())) throw new Error('La duraciÃ³n de la sesiÃ³n no es vÃ¡lida.');
+    const duracionCalculada = Math.max(1, elapsedSessionSeconds(sesion, ahora));
+    const usaDuracionCorregida = duracionCorregidaSegundos !== null && duracionCorregidaSegundos !== undefined;
+    if (usaDuracionCorregida && !isLongSessionDuration(duracionCalculada)) {
+      throw new Error('La sesiÃ³n activa no requiere recuperaciÃ³n.');
+    }
+    const duracion = validateDurationSeconds(
+      !usaDuracionCorregida
+        ? duracionCalculada
+        : duracionCorregidaSegundos
+    );
     const iso = ahora.toISOString();
     let paginas = 0;
     if (!pendiente) paginas = calculateReadPages(sesion.pagina_inicio, paginaFinal, libro.paginas_totales);
@@ -1061,7 +1078,7 @@ async function cerrarSesionActiva(libroUuid, { paginaFinal = null, nota = null, 
       );
     }
     resultado = {
-      ...sesion, hora_fin: iso, duracion_segundos: duracion, pagina_fin: pendiente ? null : Number(paginaFinal),
+      ...sesion, hora_fin: iso, duracion_segundos: duracion, duracion_acumulada_segundos: duracion, pagina_fin: pendiente ? null : Number(paginaFinal),
       paginas_leidas: paginas, estado, nota: String(nota || '').trim() || null,
       minutos: Math.max(1, Math.round(duracion / 60)),
     };
@@ -1072,6 +1089,15 @@ async function cerrarSesionActiva(libroUuid, { paginaFinal = null, nota = null, 
 
 export function guardarSesionActiva(libroUuid, paginaFinal, nota = null) {
   return cerrarSesionActiva(libroUuid, { paginaFinal, nota, pendiente: false });
+}
+
+export function guardarSesionActivaConDuracionCorregida(libroUuid, paginaFinal, duracionCorregidaSegundos, nota = null) {
+  return cerrarSesionActiva(libroUuid, {
+    paginaFinal,
+    nota,
+    pendiente: false,
+    duracionCorregidaSegundos,
+  });
 }
 
 export function completarSesionDespues(libroUuid, nota = null) {
@@ -1230,6 +1256,7 @@ export async function terminarSesionLectura(libroUuid, paginaActual) {
   if (!Number.isFinite(ultimoInicio) || Date.now() < ultimoInicio) {
     throw new Error('La duración de la sesión no es válida.');
   }
+  validateDurationSeconds(Math.max(1, elapsedSessionSeconds(sesion)));
   await pausarSesionLectura(libroUuid, { emitirRevision: false });
   return guardarSesionActiva(libroUuid, paginaActual);
 }

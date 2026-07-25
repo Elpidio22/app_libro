@@ -2,6 +2,8 @@ import {
   buildLocalSessionInstant,
   calculateReadPages,
   elapsedSessionSeconds,
+  isLongSessionDuration,
+  MAX_SESSION_SECONDS,
   normalizeLocalDate,
   normalizeLocalTime,
   readingCalendarDays,
@@ -35,6 +37,11 @@ describe('reglas centrales de sesiones', () => {
   test('acepta sesión sin página final como dato pendiente fuera del cálculo', () => expect(() => calculateReadPages(10, null)).toThrow());
   test('rechaza duración cero', () => expect(() => validateDurationSeconds(0)).toThrow(/mayor/i));
   test('rechaza duración superior a doce horas', () => expect(() => validateDurationSeconds(43201)).toThrow(/12 horas/i));
+  test('acepta exactamente doce horas y detecta el primer segundo superior', () => {
+    expect(validateDurationSeconds(MAX_SESSION_SECONDS)).toBe(43200);
+    expect(isLongSessionDuration(MAX_SESSION_SECONDS)).toBe(false);
+    expect(isLongSessionDuration(MAX_SESSION_SECONDS + 1)).toBe(true);
+  });
   test('normaliza una fecha real', () => expect(normalizeLocalDate('2026-07-23')).toBe('2026-07-23'));
   test('rechaza una fecha inexistente', () => expect(normalizeLocalDate('2026-02-31')).toBeNull());
   test('valida hora local sin aceptar valores imposibles', () => {
@@ -169,6 +176,192 @@ describe('sesiones de lectura integradas con SQLite', () => {
     await database.pausarSesionLectura(book.uuid);
     await database.guardarSesionActiva(book.uuid, 115);
     await expect(database.guardarSesionActiva(book.uuid, 120)).rejects.toThrow(/activa/i);
+    expect(await database.obtenerSesionesDeLibro(book.uuid)).toHaveLength(1);
+  });
+
+  test.each([1, 59, 60, 4 * 60 * 60, MAX_SESSION_SECONDS - 1, MAX_SESSION_SECONDS])(
+    'cierra normalmente una sesión activa de %i segundos',
+    async (seconds) => {
+      const { database, book, id } = await setupBook();
+      await database.iniciarSesionLectura(book.uuid, 100);
+      jest.setSystemTime(new Date(Date.parse('2026-07-23T10:00:00Z') + seconds * 1000));
+
+      const completed = await database.terminarSesionLectura(book.uuid, 115);
+      const rows = await database.obtenerSesionesDeLibro(book.uuid);
+
+      expect(rows).toHaveLength(1);
+      expect(completed).toMatchObject({
+        id: rows[0].id,
+        uuid: rows[0].uuid,
+        estado: 'completada',
+        pagina_inicio: 100,
+        pagina_fin: 115,
+        paginas_leidas: 15,
+        duracion_segundos: seconds,
+      });
+      await expect(database.obtenerSesionActiva(book.uuid)).resolves.toBeNull();
+      await expect(database.obtenerLibroPorId(id)).resolves.toMatchObject({ pagina_actual: 115 });
+    }
+  );
+
+  test('rechaza el cierre directo de 12 horas y 1 segundo sin modificar la sesión activa', async () => {
+    const { database, book, id } = await setupBook({ pagina_actual: 100 });
+    const active = await database.iniciarSesionLectura(book.uuid, 100);
+    const beforeBook = await database.obtenerLibroPorId(id);
+    jest.setSystemTime(new Date(Date.parse('2026-07-23T10:00:00Z') + (MAX_SESSION_SECONDS + 1) * 1000));
+
+    await expect(database.terminarSesionLectura(book.uuid, 115)).rejects.toThrow(/12 horas/i);
+
+    const rows = await database.obtenerSesionesDeLibro(book.uuid);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      id: active.id,
+      uuid: active.uuid,
+      estado: 'activa',
+      hora_fin: null,
+      pagina_inicio: 100,
+      pagina_fin: null,
+      paginas_leidas: 0,
+      duracion_segundos: null,
+      duracion_acumulada_segundos: 0,
+      pausada_en: null,
+    });
+    await expect(database.obtenerLibroPorId(id)).resolves.toMatchObject({
+      pagina_actual: beforeBook.pagina_actual,
+      fecha_inicio_lectura: beforeBook.fecha_inicio_lectura,
+      estado: beforeBook.estado,
+    });
+  });
+
+  test('cierra una sesión extensa con duración corregida conservando uuid y una sola fila', async () => {
+    const { database, book, id } = await setupBook({ pagina_actual: 100 });
+    const active = await database.iniciarSesionLectura(book.uuid, 100);
+    jest.setSystemTime(new Date('2026-07-24T10:00:00Z'));
+    await expect(database.guardarSesionActiva(book.uuid, 115, 'No guardar directo')).rejects.toThrow(/12 horas/i);
+
+    const corrected = await database.guardarSesionActivaConDuracionCorregida(book.uuid, 115, 60 * 60, 'Recuperada');
+    const rows = await database.obtenerSesionesDeLibro(book.uuid);
+
+    expect(rows).toHaveLength(1);
+    expect(corrected).toMatchObject({
+      id: active.id,
+      uuid: active.uuid,
+      estado: 'completada',
+      origen: 'cronometro',
+      pagina_inicio: 100,
+      pagina_fin: 115,
+      paginas_leidas: 15,
+      duracion_segundos: 3600,
+      duracion_acumulada_segundos: 3600,
+      nota: 'Recuperada',
+    });
+    await expect(database.obtenerSesionActiva(book.uuid)).resolves.toBeNull();
+    await expect(database.obtenerLibroPorId(id)).resolves.toMatchObject({ pagina_actual: 115 });
+  });
+
+  test('duraciones corregidas inválidas conservan activa la misma sesión sin residuos', async () => {
+    const { database, book, id } = await setupBook({ pagina_actual: 100 });
+    const active = await database.iniciarSesionLectura(book.uuid, 100);
+    const beforeBook = await database.obtenerLibroPorId(id);
+    jest.setSystemTime(new Date('2026-07-24T10:00:00Z'));
+
+    for (const invalid of ['', 0, -1, Number.NaN, Number.POSITIVE_INFINITY, MAX_SESSION_SECONDS + 1, 999999999]) {
+      await expect(database.guardarSesionActivaConDuracionCorregida(book.uuid, 115, invalid, 'No persistir')).rejects.toThrow();
+    }
+
+    const rows = await database.obtenerSesionesDeLibro(book.uuid);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      id: active.id,
+      uuid: active.uuid,
+      estado: 'activa',
+      hora_fin: null,
+      pagina_fin: null,
+      paginas_leidas: 0,
+      duracion_segundos: null,
+    });
+    await expect(database.obtenerLibroPorId(id)).resolves.toMatchObject({
+      pagina_actual: beforeBook.pagina_actual,
+      fecha_inicio_lectura: beforeBook.fecha_inicio_lectura,
+      estado: beforeBook.estado,
+    });
+  });
+
+  test('cancelar la recuperación no persiste cambios y permite cerrar luego una sola vez', async () => {
+    const { database, book, id } = await setupBook({ pagina_actual: 100 });
+    const active = await database.iniciarSesionLectura(book.uuid, 100);
+    jest.setSystemTime(new Date('2026-07-25T10:00:00Z'));
+    await expect(database.guardarSesionActiva(book.uuid, 115)).rejects.toThrow(/12 horas/i);
+
+    await expect(database.obtenerSesionActiva(book.uuid)).resolves.toMatchObject({
+      id: active.id,
+      uuid: active.uuid,
+      estado: 'activa',
+      hora_fin: null,
+      duracion_segundos: null,
+    });
+
+    const completed = await database.guardarSesionActivaConDuracionCorregida(book.uuid, 118, MAX_SESSION_SECONDS, 'Cierre final');
+    const rows = await database.obtenerSesionesDeLibro(book.uuid);
+    expect(rows).toHaveLength(1);
+    expect(completed).toMatchObject({
+      id: active.id,
+      uuid: active.uuid,
+      estado: 'completada',
+      paginas_leidas: 18,
+      duracion_segundos: MAX_SESSION_SECONDS,
+    });
+    await expect(database.obtenerLibroPorId(id)).resolves.toMatchObject({ pagina_actual: 118 });
+  });
+
+  test('rollback de SQLite durante cierre corregido conserva sesión extensa activa y libro intactos', async () => {
+    const { database, sqlite, book, id } = await setupBook({ pagina_actual: 100 });
+    const active = await database.iniciarSesionLectura(book.uuid, 100);
+    const beforeBook = await database.obtenerLibroPorId(id);
+    jest.setSystemTime(new Date('2026-07-24T10:00:00Z'));
+    sqlite.__failNextBookUpdate(new Error('fallo forzado al actualizar progreso'));
+
+    await expect(database.guardarSesionActivaConDuracionCorregida(book.uuid, 115, 3600)).rejects.toThrow('fallo forzado');
+
+    const rows = await database.obtenerSesionesDeLibro(book.uuid);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      id: active.id,
+      uuid: active.uuid,
+      estado: 'activa',
+      hora_fin: null,
+      pagina_fin: null,
+      paginas_leidas: 0,
+      duracion_segundos: null,
+    });
+    await expect(database.obtenerLibroPorId(id)).resolves.toMatchObject({
+      pagina_actual: beforeBook.pagina_actual,
+      fecha_inicio_lectura: beforeBook.fecha_inicio_lectura,
+      estado: beforeBook.estado,
+    });
+  });
+
+  test('una sesión pausada y reanudada extensa puede cerrarse con duración corregida sin contar la pausa', async () => {
+    const { database, book } = await setupBook({ pagina_actual: 100 });
+    const active = await database.iniciarSesionLectura(book.uuid, 100);
+    jest.setSystemTime(new Date('2026-07-23T11:00:00Z'));
+    await database.pausarSesionLectura(book.uuid);
+    jest.setSystemTime(new Date('2026-07-23T15:00:00Z'));
+    await database.reanudarSesionLectura(book.uuid);
+    jest.setSystemTime(new Date('2026-07-24T03:00:01Z'));
+
+    await expect(database.guardarSesionActiva(book.uuid, 115)).rejects.toThrow(/12 horas/i);
+    const stillActive = await database.obtenerSesionActiva(book.uuid);
+    expect(stillActive).toMatchObject({ id: active.id, duracion_acumulada_segundos: 3600, pausada_en: null });
+
+    const completed = await database.guardarSesionActivaConDuracionCorregida(book.uuid, 115, 2 * 60 * 60);
+    expect(completed).toMatchObject({
+      id: active.id,
+      estado: 'completada',
+      duracion_segundos: 7200,
+      duracion_acumulada_segundos: 7200,
+      paginas_leidas: 15,
+    });
     expect(await database.obtenerSesionesDeLibro(book.uuid)).toHaveLength(1);
   });
 
@@ -340,6 +533,24 @@ describe('sesiones de lectura integradas con SQLite', () => {
       id: manual.id, uuid: manual.uuid, hora_inicio: now.toISOString(),
       paginas_leidas: 16, duracion_segundos: 2400, nota: 'Exacta',
     });
+  });
+
+  test('caracteriza BUG-002: editar una sesión de 90 segundos mantiene el redondeo actual por minutos', async () => {
+    const { database, book } = await setupBook();
+    const manual = await database.agregarSesionManual(book.uuid, {
+      fecha: '2026-07-20', duracionSegundos: 90, paginaInicio: 100, paginaFinal: 101,
+    });
+    const minutosDelFormularioActual = Math.round(Number(manual.duracion_segundos) / 60);
+
+    const edited = await database.editarSesionLectura(manual.id, {
+      fecha: '2026-07-20',
+      duracionSegundos: minutosDelFormularioActual * 60,
+      paginaInicio: 100,
+      paginaFinal: 101,
+    });
+
+    expect(minutosDelFormularioActual).toBe(2);
+    expect(edited).toMatchObject({ id: manual.id, duracion_segundos: 120, editada: 1 });
   });
 
   test('edición futura se rechaza y conserva la fila original intacta', async () => {
