@@ -81,6 +81,7 @@ export default function AltaLibroScreen() {
   const isMountedRef = useRef(false);
   const searchControllerRef = useRef(null);
   const portadaTemporalRef = useRef(null);
+  const saveLockRef = useRef(false);
   const [modo, setModo] = useState(null);
   const [permission, requestPermission] = useCameraPermissions();
   const [isFocused, setIsFocused] = useState(false);
@@ -310,19 +311,30 @@ export default function AltaLibroScreen() {
     }
   }
 
+  function liberarSaveLockDiferido() {
+    Promise.resolve().then(() => {
+      saveLockRef.current = false;
+    });
+  }
+
   async function guardarLibro() {
+    if (saveLockRef.current) return;
+    saveLockRef.current = true;
     if (!formulario.titulo.trim()) {
       Alert.alert('Falta el título', 'El título es obligatorio.');
+      liberarSaveLockDiferido();
       return;
     }
     const isbn = formulario.isbn.trim() ? normalizarISBN(formulario.isbn) : null;
     if (formulario.isbn.trim() && (!isbn || obtenerVariantesISBN(isbn).length === 0)) {
       Alert.alert('ISBN inválido', 'El ISBN no supera la validación matemática. Revisa sus dígitos.');
+      liberarSaveLockDiferido();
       return;
     }
     const paginas = formulario.paginas_totales === '' ? null : Number(formulario.paginas_totales);
     if (paginas !== null && (!Number.isInteger(paginas) || paginas < 0)) {
       Alert.alert('Páginas inválidas', 'Ingresa una cantidad válida de páginas.');
+      liberarSaveLockDiferido();
       return;
     }
 
@@ -354,6 +366,7 @@ export default function AltaLibroScreen() {
         }
       }
     } finally {
+      saveLockRef.current = false;
       if (isMountedRef.current) setSaving(false);
     }
   }
