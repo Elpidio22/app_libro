@@ -169,7 +169,7 @@ export default function BookReadingCenter({ book, onReload }) {
       duracion: String(Math.round(Number(item.duracion_segundos || 0) / 60)),
       inicio: item.pagina_inicio == null ? '' : String(item.pagina_inicio),
       fin: item.pagina_fin == null ? '' : String(item.pagina_fin), nota: item.nota || '',
-      estado: item.estado,
+      estado: item.estado, duracionEditada: false,
     });
     setEditSession(item);
   }
@@ -262,7 +262,7 @@ export default function BookReadingCenter({ book, onReload }) {
   function saveEdited() {
     locked(async () => {
       await editarSesionLectura(editSession.id, {
-        fecha: form.fecha, hora: form.hora, duracionSegundos: Number(form.duracion) * 60,
+        fecha: form.fecha, hora: form.hora, duracionSegundos: form.duracionEditada ? Number(form.duracion) * 60 : undefined,
         paginaInicio: form.inicio === '' ? null : Number(form.inicio),
         paginaFinal: form.fin === '' ? null : Number(form.fin),
         nota: form.nota, estado: form.estado,
@@ -415,7 +415,7 @@ export default function BookReadingCenter({ book, onReload }) {
         <View style={styles.overlay}><ScrollView style={styles.sheet}><Text style={styles.modalTitle}>{editSession ? 'Editar sesión' : 'Agregar sesión manual'}</Text><Text style={styles.secondary}>{book.titulo}</Text>
           <Field label="Fecha (AAAA-MM-DD)" value={form.fecha || ''} onChangeText={(value) => setForm((old) => ({ ...old, fecha: value }))} />
           <Field label="Hora aproximada (HH:MM)" value={form.hora || ''} onChangeText={(value) => setForm((old) => ({ ...old, hora: value }))} keyboardType="numbers-and-punctuation" />
-          <Field label="Duración (minutos)" value={form.duracion || ''} onChangeText={(value) => setForm((old) => ({ ...old, duracion: value.replace(/\D/g, '') }))} keyboardType="number-pad" />
+          <Field label="Duración (minutos)" value={form.duracion || ''} onChangeText={(value) => setForm((old) => ({ ...old, duracion: value.replace(/\D/g, ''), duracionEditada: Boolean(editSession) || old.duracionEditada }))} keyboardType="number-pad" />
           <Field label="Página inicial" value={form.inicio || ''} onChangeText={(value) => setForm((old) => ({ ...old, inicio: value.replace(/\D/g, '') }))} keyboardType="number-pad" />
           <Field label="Página final" value={form.fin || ''} onChangeText={(value) => setForm((old) => ({ ...old, fin: value.replace(/\D/g, '') }))} keyboardType="number-pad" />
           <Field label="Nota opcional" value={form.nota || ''} onChangeText={(value) => setForm((old) => ({ ...old, nota: value }))} multiline />

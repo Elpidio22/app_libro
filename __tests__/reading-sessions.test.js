@@ -535,22 +535,223 @@ describe('sesiones de lectura integradas con SQLite', () => {
     });
   });
 
-  test('caracteriza BUG-002: editar una sesión de 90 segundos mantiene el redondeo actual por minutos', async () => {
+  test('preserva BUG-002 corregido: editar nota en una sesión de 90 segundos conserva 90 segundos', async () => {
     const { database, book } = await setupBook();
     const manual = await database.agregarSesionManual(book.uuid, {
       fecha: '2026-07-20', duracionSegundos: 90, paginaInicio: 100, paginaFinal: 101,
     });
-    const minutosDelFormularioActual = Math.round(Number(manual.duracion_segundos) / 60);
 
     const edited = await database.editarSesionLectura(manual.id, {
       fecha: '2026-07-20',
-      duracionSegundos: minutosDelFormularioActual * 60,
       paginaInicio: 100,
       paginaFinal: 101,
+      nota: 'Solo nota',
     });
 
-    expect(minutosDelFormularioActual).toBe(2);
-    expect(edited).toMatchObject({ id: manual.id, duracion_segundos: 120, editada: 1 });
+    expect(edited).toMatchObject({ id: manual.id, uuid: manual.uuid, duracion_segundos: 90, nota: 'Solo nota', editada: 1 });
+    expect(await database.obtenerSesionesDeLibro(book.uuid)).toHaveLength(1);
+  });
+
+  test.each([1, 30, 59, 60, 90, 119, 3599, MAX_SESSION_SECONDS])(
+    'editar solo nota conserva exactamente %i segundos',
+    async (seconds) => {
+      const { database, book, id } = await setupBook({ pagina_actual: 101 });
+      const manual = await database.agregarSesionManual(book.uuid, {
+        fecha: '2026-07-20', duracionSegundos: seconds, paginaInicio: 100, paginaFinal: 101, nota: 'Original',
+      });
+      const beforeBook = await database.obtenerLibroPorId(id);
+
+      const edited = await database.editarSesionLectura(manual.id, {
+        fecha: manual.fecha,
+        paginaInicio: manual.pagina_inicio,
+        paginaFinal: manual.pagina_fin,
+        nota: `Nota ${seconds}`,
+      });
+
+      const rows = await database.obtenerSesionesDeLibro(book.uuid);
+      expect(rows).toHaveLength(1);
+      expect(edited).toMatchObject({
+        id: manual.id,
+        uuid: manual.uuid,
+        origen: manual.origen,
+        duracion_segundos: seconds,
+        duracion_acumulada_segundos: seconds,
+      });
+      await expect(database.obtenerLibroPorId(id)).resolves.toMatchObject({ pagina_actual: beforeBook.pagina_actual });
+    }
+  );
+
+  test('editar páginas conserva segundos no divisibles por 60 y mantiene reglas de progreso', async () => {
+    const { database, book, id } = await setupBook({ pagina_actual: 101 });
+    const manual = await database.agregarSesionManual(book.uuid, {
+      fecha: '2026-07-20', duracionSegundos: 119, paginaInicio: 100, paginaFinal: 101,
+    });
+
+    const edited = await database.editarSesionLectura(manual.id, {
+      fecha: manual.fecha,
+      paginaInicio: 100,
+      paginaFinal: 120,
+      nota: 'Paginas corregidas',
+    });
+
+    expect(edited).toMatchObject({
+      id: manual.id,
+      uuid: manual.uuid,
+      duracion_segundos: 119,
+      duracion_acumulada_segundos: 119,
+      paginas_leidas: 20,
+    });
+    await expect(database.obtenerLibroPorId(id)).resolves.toMatchObject({ pagina_actual: 120 });
+    expect(await database.obtenerSesionesDeLibro(book.uuid)).toHaveLength(1);
+  });
+
+  test('editar fecha u hora conserva segundos exactos y recalcula fin con la misma duración', async () => {
+    const { database, book } = await setupBook();
+    const manual = await database.agregarSesionManual(book.uuid, {
+      fecha: '2026-07-20', hora: '09:00', duracionSegundos: 3599, paginaInicio: 100, paginaFinal: 110,
+    });
+
+    const edited = await database.editarSesionLectura(manual.id, {
+      fecha: '2026-07-19',
+      hora: '09:15',
+      paginaInicio: 100,
+      paginaFinal: 110,
+    });
+
+    expect(edited).toMatchObject({ id: manual.id, uuid: manual.uuid, duracion_segundos: 3599 });
+    expect(Date.parse(edited.hora_fin) - Date.parse(edited.hora_inicio)).toBe(3599 * 1000);
+    expect(await database.obtenerSesionesDeLibro(book.uuid)).toHaveLength(1);
+  });
+
+  test.each([60, 2700, MAX_SESSION_SECONDS])(
+    'duración editada expresamente persiste %i segundos',
+    async (seconds) => {
+      const { database, book } = await setupBook();
+      const manual = await database.agregarSesionManual(book.uuid, {
+        fecha: '2026-07-20', duracionSegundos: 90, paginaInicio: 100, paginaFinal: 101,
+      });
+
+      const edited = await database.editarSesionLectura(manual.id, {
+        fecha: manual.fecha,
+        duracionSegundos: seconds,
+        paginaInicio: 100,
+        paginaFinal: 101,
+      });
+
+      expect(edited).toMatchObject({
+        id: manual.id,
+        uuid: manual.uuid,
+        duracion_segundos: seconds,
+        duracion_acumulada_segundos: seconds,
+      });
+      expect(Date.parse(edited.hora_fin) - Date.parse(edited.hora_inicio)).toBe(seconds * 1000);
+      expect(await database.obtenerSesionesDeLibro(book.uuid)).toHaveLength(1);
+    }
+  );
+
+  test('duración editada expresamente inválida conserva fila y libro originales', async () => {
+    const { database, book, id } = await setupBook({ pagina_actual: 101 });
+    const manual = await database.agregarSesionManual(book.uuid, {
+      fecha: '2026-07-20', duracionSegundos: 90, paginaInicio: 100, paginaFinal: 101, nota: 'Original',
+    });
+    const beforeRows = await database.obtenerSesionesDeLibro(book.uuid);
+    const beforeBook = await database.obtenerLibroPorId(id);
+
+    for (const invalid of ['', 0, -1, Number.NaN, Number.POSITIVE_INFINITY, MAX_SESSION_SECONDS + 1, 999999999]) {
+      await expect(database.editarSesionLectura(manual.id, {
+        fecha: manual.fecha,
+        duracionSegundos: invalid,
+        paginaInicio: 100,
+        paginaFinal: 120,
+        nota: 'No persistir',
+      })).rejects.toThrow();
+    }
+
+    await expect(database.obtenerSesionesDeLibro(book.uuid)).resolves.toEqual(beforeRows);
+    await expect(database.obtenerLibroPorId(id)).resolves.toMatchObject({
+      pagina_actual: beforeBook.pagina_actual,
+      fecha_inicio_lectura: beforeBook.fecha_inicio_lectura,
+      estado: beforeBook.estado,
+    });
+  });
+
+  test('rollback SQLite al editar conserva duración exacta, fila y libro', async () => {
+    const { database, sqlite, book, id } = await setupBook({ pagina_actual: 101 });
+    const manual = await database.agregarSesionManual(book.uuid, {
+      fecha: '2026-07-20', duracionSegundos: 90, paginaInicio: 100, paginaFinal: 101,
+    });
+    const beforeRows = await database.obtenerSesionesDeLibro(book.uuid);
+    const beforeBook = await database.obtenerLibroPorId(id);
+    sqlite.__failNextBookUpdate(new Error('fallo forzado al actualizar progreso'));
+
+    await expect(database.editarSesionLectura(manual.id, {
+      fecha: manual.fecha,
+      paginaInicio: 100,
+      paginaFinal: 120,
+      nota: 'No debe persistir',
+    })).rejects.toThrow('fallo forzado');
+
+    await expect(database.obtenerSesionesDeLibro(book.uuid)).resolves.toEqual(beforeRows);
+    await expect(database.obtenerLibroPorId(id)).resolves.toMatchObject({
+      pagina_actual: beforeBook.pagina_actual,
+      fecha_inicio_lectura: beforeBook.fecha_inicio_lectura,
+      estado: beforeBook.estado,
+    });
+  });
+
+  test('sesión pendiente conserva segundos no divisibles al editar nota y puede completarse después', async () => {
+    const { database, book, id } = await setupBook({ pagina_actual: 100 });
+    await database.iniciarSesionLectura(book.uuid, 100);
+    jest.setSystemTime(new Date('2026-07-23T10:01:30Z'));
+    await database.pausarSesionLectura(book.uuid);
+    const pending = await database.completarSesionDespues(book.uuid, 'Pendiente original');
+    const beforeBook = await database.obtenerLibroPorId(id);
+
+    const edited = await database.editarSesionLectura(pending.id, {
+      fecha: pending.fecha,
+      paginaInicio: pending.pagina_inicio,
+      paginaFinal: null,
+      estado: 'pendiente',
+      nota: 'Pendiente editada',
+    });
+
+    expect(edited).toMatchObject({
+      id: pending.id,
+      uuid: pending.uuid,
+      estado: 'pendiente',
+      duracion_segundos: 90,
+      paginas_leidas: 0,
+      pagina_fin: null,
+    });
+    await expect(database.obtenerLibroPorId(id)).resolves.toMatchObject({ pagina_actual: beforeBook.pagina_actual });
+
+    const completed = await database.completarSesionPendiente(pending.id, { paginaInicio: 100, paginaFinal: 105 });
+    expect(completed).toMatchObject({ id: pending.id, uuid: pending.uuid, duracion_segundos: 90, paginas_leidas: 5 });
+  });
+
+  test('sesión manual histórica de 90 segundos conserva origen, fecha y hora al editar nota', async () => {
+    const { database, book } = await setupBook();
+    const manual = await database.agregarSesionManual(book.uuid, {
+      fecha: '2026-07-20', hora: '09:00', duracionSegundos: 90, paginaInicio: 100, paginaFinal: 101,
+    });
+
+    const edited = await database.editarSesionLectura(manual.id, {
+      fecha: manual.fecha,
+      paginaInicio: manual.pagina_inicio,
+      paginaFinal: manual.pagina_fin,
+      nota: 'Historica editada',
+    });
+
+    expect(edited).toMatchObject({
+      id: manual.id,
+      uuid: manual.uuid,
+      origen: 'manual',
+      fecha: manual.fecha,
+      hora_inicio: manual.hora_inicio,
+      hora_fin: manual.hora_fin,
+      duracion_segundos: 90,
+    });
+    expect(await database.obtenerSesionesDeLibro(book.uuid)).toHaveLength(1);
   });
 
   test('edición futura se rechaza y conserva la fila original intacta', async () => {

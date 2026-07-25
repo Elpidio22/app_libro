@@ -743,6 +743,16 @@ describe('integridad de database.js', () => {
       930, '2026-07-10T10:10:00.000Z', '2026-07-10T10:25:30.000Z',
       '2026-07-10T10:00:00.000Z', '2026-07-10T10:25:30.000Z', 1
     );
+    await db.runAsync(
+      `INSERT INTO sesiones_lectura
+        (uuid, libro_uuid, fecha, hora_inicio, hora_fin, paginas_leidas, pagina_inicio,
+         pagina_fin, duracion_segundos, estado, origen, nota, duracion_acumulada_segundos,
+         ultimo_inicio, pausada_en, fecha_creacion, fecha_actualizacion, editada)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      'ses-export-exact-0091', book.uuid, '2026-07-10', '2026-07-10T11:00:00.000Z',
+      '2026-07-10T11:01:31.000Z', 3, 12, 15, 91, 'completada', 'manual', 'Exacta',
+      91, null, null, '2026-07-10T11:00:00.000Z', '2026-07-10T11:01:31.000Z', 0
+    );
 
     const documento = await database.crearDocumentoBackupJSON();
     const backup = JSON.parse(documento.contenido);
@@ -774,6 +784,15 @@ describe('integridad de database.js', () => {
         duracion_acumulada_segundos: 930,
         pausada_en: '2026-07-10T10:25:30.000Z',
         editada: 1,
+      }),
+      expect.objectContaining({
+        uuid: 'ses-export-exact-0091',
+        estado: 'completada',
+        origen: 'manual',
+        duracion_segundos: 91,
+        duracion_acumulada_segundos: 91,
+        hora_inicio: '2026-07-10T11:00:00.000Z',
+        hora_fin: '2026-07-10T11:01:31.000Z',
       }),
     ]);
   });
@@ -941,8 +960,8 @@ describe('integridad de database.js', () => {
       libro_etiquetas: [{ libro_uuid: bookUuid, etiqueta_uuid: tagUuid }],
       sesiones_lectura: [{
         libro_uuid: bookUuid, fecha: '2026-07-10', hora_inicio: '2026-07-10T10:00:00.000Z',
-        hora_fin: '2026-07-10T10:30:00.000Z', paginas_leidas: 18,
-        pagina_inicio: 30, pagina_fin: 48, duracion_segundos: 1800,
+        hora_fin: '2026-07-10T10:01:31.000Z', paginas_leidas: 18,
+        pagina_inicio: 30, pagina_fin: 48, duracion_segundos: 91,
       }],
     }));
     documentPicker.__setResult({ canceled: false, assets: [{ uri: backupFile.uri }] });
@@ -965,7 +984,7 @@ describe('integridad de database.js', () => {
     expect(state.sesionesLectura).toEqual([
       expect.objectContaining({
         libro_uuid: bookUuid, paginas_leidas: 18,
-        pagina_inicio: 30, pagina_fin: 48, duracion_segundos: 1800,
+        pagina_inicio: 30, pagina_fin: 48, duracion_segundos: 91,
       }),
     ]);
   });

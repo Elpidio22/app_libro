@@ -1170,29 +1170,34 @@ export async function agregarSesionManual(libroUuid, {
 }
 
 export async function editarSesionLectura(id, {
-  fecha, hora = null, duracionSegundos, paginaInicio = null, paginaFinal = null,
+  fecha, hora = null, duracionSegundos = undefined, paginaInicio = null, paginaFinal = null,
   nota = null, estado = SESSION_STATES.COMPLETED, now = new Date(),
 }) {
   const fechaNormal = normalizeLocalDate(fecha);
   if (!fechaNormal) throw new Error('La fecha de la sesión no es válida.');
   const ahoraEdicion = now instanceof Date ? now : new Date(now);
   if (!Number.isFinite(ahoraEdicion.getTime())) throw new Error('La hora de la sesión no es válida.');
-  const duracion = validateDurationSeconds(duracionSegundos);
   const db = await getDatabase();
   let resultado;
   await db.withExclusiveTransactionAsync(async (tx) => {
     const sesion = await tx.getFirstAsync('SELECT * FROM sesiones_lectura WHERE id = ?', Number(id));
     if (!sesion || sesion.estado === SESSION_STATES.ACTIVE) throw new Error('La sesión no puede editarse mientras está activa.');
     const libro = await tx.getFirstAsync('SELECT * FROM mis_libros WHERE uuid = ?', sesion.libro_uuid);
+    const duracionOriginal = validateDurationSeconds(sesion.duracion_segundos ?? sesion.duracion_acumulada_segundos);
+    const duracionFueEditada = duracionSegundos !== undefined;
+    const duracion = duracionFueEditada ? validateDurationSeconds(duracionSegundos) : duracionOriginal;
     const pendiente = estado === SESSION_STATES.PENDING;
     const paginas = pendiente ? 0 : calculateReadPages(paginaInicio, paginaFinal, libro?.paginas_totales);
     let horaInicio = sesion.hora_inicio;
+    let horaFin = sesion.hora_fin;
+    let timestampEditado = false;
     if (hora !== null && hora !== undefined) {
       const horaNormal = normalizeLocalTime(hora);
       if (!horaNormal) throw new Error('La hora de la sesión no es válida.');
       const { instant: inicioLocal } = buildLocalSessionInstant(fechaNormal, horaNormal);
       validateSessionInstantIsNotFuture(inicioLocal, ahoraEdicion);
       horaInicio = inicioLocal.toISOString();
+      timestampEditado = true;
     } else if (fechaNormal !== sesion.fecha) {
       const original = new Date(sesion.hora_inicio);
       const horaLocal = `${String(original.getHours()).padStart(2, '0')}:${String(original.getMinutes()).padStart(2, '0')}`;
@@ -1202,10 +1207,13 @@ export async function editarSesionLectura(id, {
       });
       validateSessionInstantIsNotFuture(inicioLocal, ahoraEdicion);
       horaInicio = inicioLocal.toISOString();
+      timestampEditado = true;
     } else {
       validateSessionInstantIsNotFuture(horaInicio, ahoraEdicion);
     }
-    const horaFin = new Date(Date.parse(horaInicio) + duracion * 1000).toISOString();
+    if (timestampEditado || duracionFueEditada || !horaFin) {
+      horaFin = new Date(Date.parse(horaInicio) + duracion * 1000).toISOString();
+    }
     await tx.runAsync(
       `UPDATE sesiones_lectura SET fecha = ?, hora_inicio = ?, hora_fin = ?, duracion_segundos = ?,
        duracion_acumulada_segundos = ?, pagina_inicio = ?, pagina_fin = ?, paginas_leidas = ?,
