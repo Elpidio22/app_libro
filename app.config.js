@@ -16,6 +16,11 @@ module.exports = ({ config: baseConfig }) => {
       scheme: 'mi-biblioteca-preview',
       package: 'com.elpidioluna.mibiblioteca.preview',
     },
+    scannertest: {
+      name: 'Mi Biblioteca Scanner Test',
+      scheme: 'mi-biblioteca-scannertest',
+      package: 'com.elpidioluna.mibiblioteca.scannertest',
+    },
   };
   const selected = variants[variant] || variants.production;
 

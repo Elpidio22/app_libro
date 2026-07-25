@@ -20,6 +20,16 @@
         "buildType": "apk"
       }
     },
+    "scannertest": {
+      "developmentClient": true,
+      "distribution": "internal",
+      "env": {
+        "APP_VARIANT": "scannertest"
+      },
+      "android": {
+        "buildType": "apk"
+      }
+    },
     "production": {
       "env": {
         "APP_VARIANT": "production"

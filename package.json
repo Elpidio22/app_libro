@@ -54,8 +54,10 @@
   "scripts": {
     "start": "expo start",
     "start:dev": "expo start --dev-client",
+    "start:scannertest": "powershell -NoProfile -ExecutionPolicy Bypass -Command \"$env:APP_VARIANT='scannertest'; npx expo start --dev-client\"",
     "reset-project": "node ./scripts/reset-project.js",
     "android": "expo start --android",
+    "android:scannertest": "powershell -NoProfile -ExecutionPolicy Bypass -Command \"$env:APP_VARIANT='scannertest'; npx expo run:android\"",
     "ios": "expo start --ios",
     "web": "expo start --web",
     "lint": "expo lint",
