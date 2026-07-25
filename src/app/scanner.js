@@ -25,6 +25,10 @@ import {
   obtenerVariantesISBN,
 } from '../services/isbnService';
 import {
+  addScanSample,
+  ISBN_SCAN_STATUS,
+} from '../services/isbnScanStabilizer';
+import {
   applyISBNDiagnosticEvent,
   createISBNTrace,
   isScannerTestVariant,
@@ -58,9 +62,9 @@ const CAMERA_DIAGNOSTIC_EMPTY = {
   lastEvent: 'idle',
 };
 
-function camposPersistibles(resultado) {
+function camposPersistibles(resultado, isbnConfirmado = resultado.isbn) {
   return {
-    isbn: resultado.isbn,
+    isbn: isbnConfirmado || resultado.isbn,
     titulo: resultado.data?.titulo || '',
     autor: resultado.data?.autor || '',
     paginas_totales: resultado.data?.paginas_totales || '',
@@ -90,6 +94,8 @@ function mensajeParaResultado(resultado) {
 
 export default function AltaLibroScreen() {
   const scanLock = useRef(false);
+  const searchLockRef = useRef(false);
+  const scanSamplesRef = useRef([]);
   const diagnosticAttemptRef = useRef(0);
   const { scrollRef: formScrollRef, keyboardHeight, onInputFocus, onScroll } = useKeyboardAwareScroll();
   const isMountedRef = useRef(false);
@@ -106,6 +112,10 @@ export default function AltaLibroScreen() {
   const [confirmando, setConfirmando] = useState(false);
   const [torchEnabled, setTorchEnabled] = useState(false);
   const [codigoDetectado, setCodigoDetectado] = useState(null);
+  const [scanSamples, setScanSamples] = useState([]);
+  const [scanStatus, setScanStatus] = useState(ISBN_SCAN_STATUS.SCANNING);
+  const [candidateIsbn, setCandidateIsbn] = useState('');
+  const [confirmedIsbn, setConfirmedIsbn] = useState('');
   const [focusedField, setFocusedField] = useState(null);
   const [mensaje, setMensaje] = useState('Alinea el código ISBN dentro del marco');
   const [formulario, setFormulario] = useState(FORMULARIO_VACIO);
@@ -131,11 +141,17 @@ export default function AltaLibroScreen() {
     descartarPortadaTemporal(portadaTemporalRef.current);
     portadaTemporalRef.current = null;
     scanLock.current = false;
+    searchLockRef.current = false;
     setPaused(false);
     setLoading(false);
     setConfirmando(false);
     setTorchEnabled(false);
     setCodigoDetectado(null);
+    scanSamplesRef.current = [];
+    setScanSamples([]);
+    setScanStatus(ISBN_SCAN_STATUS.SCANNING);
+    setCandidateIsbn('');
+    setConfirmedIsbn('');
     setFormulario(FORMULARIO_VACIO);
     setMensaje('Alinea el código ISBN dentro del marco');
   }
@@ -171,9 +187,15 @@ export default function AltaLibroScreen() {
     searchControllerRef.current = null;
     setModo('manual');
     scanLock.current = false;
+    searchLockRef.current = false;
     setPaused(false);
     setLoading(false);
     setConfirmando(false);
+    scanSamplesRef.current = [];
+    setScanSamples([]);
+    setScanStatus(ISBN_SCAN_STATUS.SCANNING);
+    setCandidateIsbn('');
+    setConfirmedIsbn(isbn);
     setFormulario({ ...FORMULARIO_VACIO, isbn });
   }
 
@@ -191,7 +213,7 @@ export default function AltaLibroScreen() {
   }
 
   const detectarISBN = useCallback(async ({ type, data }) => {
-    if (scanLock.current) return;
+    if (scanLock.current || loading || confirmando) return;
     const isbn = normalizarISBN(data);
     const variantes = obtenerVariantesISBN(isbn);
     const diagnosticAttempt = diagnosticAttemptRef.current + 1;
@@ -210,6 +232,48 @@ export default function AltaLibroScreen() {
       setMensaje('El código detectado no es un ISBN válido. Sigue apuntando a otro código.');
       return;
     }
+
+    const { decision } = addScanSample(scanSamplesRef.current, { type, data });
+    scanSamplesRef.current = decision.samples;
+    setScanSamples(decision.samples);
+    setScanStatus(decision.status);
+    setCodigoDetectado({ type, data, isbn });
+
+    if (decision.status === ISBN_SCAN_STATUS.UNSTABLE) {
+      scanLock.current = true;
+      setPaused(true);
+      setCandidateIsbn('');
+      registrarEventoDiagnostico(diagnosticAttempt, {
+        stage: 'scan_state',
+        scanState: decision.status,
+        candidates: decision.candidates.map((candidate) => candidate.isbn),
+      });
+      setMensaje('La lectura no fue estable. Detectamos mas de un ISBN posible.');
+      return;
+    }
+
+    if (decision.status === ISBN_SCAN_STATUS.CANDIDATE) {
+      scanLock.current = true;
+      setPaused(true);
+      setCandidateIsbn(decision.candidateIsbn);
+      registrarEventoDiagnostico(diagnosticAttempt, {
+        stage: 'scan_state',
+        scanState: decision.status,
+        candidates: decision.candidates.map((candidate) => candidate.isbn),
+        displayedISBN: decision.candidateIsbn,
+      });
+      setMensaje('ISBN detectado. Comparalo con el ISBN impreso antes de buscar.');
+      return;
+    }
+
+    registrarEventoDiagnostico(diagnosticAttempt, {
+      stage: 'scan_state',
+      scanState: decision.status,
+      candidates: decision.candidates.map((candidate) => candidate.isbn),
+      displayedISBN: isbn,
+    });
+    setMensaje(`Recolectando lecturas ISBN ${isbn} (${decision.validSamples.length}/3)...`);
+    if (Object.values(ISBN_SCAN_STATUS).includes(decision.status)) return;
 
     scanLock.current = true;
     setCodigoDetectado({ type, data, isbn });
@@ -249,7 +313,7 @@ export default function AltaLibroScreen() {
         return;
       }
 
-      const encontrado = camposPersistibles(resultado);
+      const encontrado = camposPersistibles(resultado, isbn);
       setFormulario(encontrado);
       setConfirmando(true);
       registrarEventoDiagnostico(diagnosticAttempt, {
@@ -273,7 +337,81 @@ export default function AltaLibroScreen() {
       if (searchControllerRef.current === controller) searchControllerRef.current = null;
       if (isMountedRef.current && !controller.signal.aborted) setLoading(false);
     }
-  }, []);
+  }, [confirmando, loading]);
+
+  async function consultarISBNConfirmado(isbn) {
+    if (!isbn || searchLockRef.current) return;
+    searchLockRef.current = true;
+    scanLock.current = true;
+    setConfirmedIsbn(isbn);
+    const diagnosticAttempt = diagnosticAttemptRef.current;
+    registrarEventoDiagnostico(diagnosticAttempt, {
+      stage: 'confirmed_isbn',
+      isbn,
+    });
+
+    searchControllerRef.current?.abort();
+    const controller = new AbortController();
+    searchControllerRef.current = controller;
+    setPaused(true);
+    setLoading(true);
+    setMensaje(`Buscando ISBN ${isbn}...`);
+    try {
+      if (await obtenerLibroPorISBN(isbn)) {
+        if (!isMountedRef.current || controller.signal.aborted) return;
+        Alert.alert('Libro duplicado', 'Este ISBN ya existe en tu biblioteca.', [
+          { text: 'Entendido', onPress: limpiarEscaner },
+        ]);
+        return;
+      }
+
+      const resultado = await buscarLibroPorISBN(isbn, {
+        signal: controller.signal,
+        onDiagnostic: IS_SCANNER_TEST
+          ? (event) => registrarEventoDiagnostico(diagnosticAttempt, event)
+          : undefined,
+      });
+      if (!isMountedRef.current || controller.signal.aborted) return;
+      if (resultado.status !== 'found') {
+        const feedback = mensajeParaResultado(resultado);
+        if (!feedback) return;
+        Alert.alert(
+          feedback.titulo,
+          feedback.mensaje,
+          [
+            { text: 'Volver a escanear', style: 'cancel', onPress: limpiarEscaner },
+            { text: 'Completar manualmente', onPress: () => abrirModoManual(isbn) },
+          ]
+        );
+        return;
+      }
+
+      const encontrado = camposPersistibles(resultado, isbn);
+      setFormulario(encontrado);
+      setConfirmando(true);
+      registrarEventoDiagnostico(diagnosticAttempt, {
+        stage: 'form_state',
+        formISBN: encontrado.isbn,
+        displayedISBN: encontrado.isbn,
+      });
+      setMensaje(`ISBN ${isbn} - ${resultado.fuentes.join(' + ')}`);
+    } catch (error) {
+      if (!isMountedRef.current || controller.signal.aborted) return;
+      registrarEventoDiagnostico(diagnosticAttempt, {
+        stage: 'error',
+        error: error?.message || 'Error de busqueda',
+      });
+      console.error(error);
+      Alert.alert('Error de busqueda', 'No fue posible consultar los catalogos.', [
+        { text: 'Reintentar', style: 'cancel', onPress: limpiarEscaner },
+        { text: 'Carga manual', onPress: () => abrirModoManual(isbn) },
+      ]);
+    } finally {
+      if (searchControllerRef.current === controller) searchControllerRef.current = null;
+      if (isMountedRef.current && !controller.signal.aborted) setLoading(false);
+      searchLockRef.current = false;
+    }
+  }
 
   async function seleccionarPortada() {
     try {
@@ -453,6 +591,61 @@ export default function AltaLibroScreen() {
     }
   }
 
+  function PanelDecisionEscaneo() {
+    if (scanStatus === ISBN_SCAN_STATUS.UNSTABLE) {
+      return (
+        <View style={styles.decisionPanel}>
+          <Ionicons name="warning-outline" size={24} color={Theme.colors.warning} />
+          <Text style={styles.decisionTitle}>Lectura contradictoria</Text>
+          <Text style={styles.decisionText}>
+            La camara detecto mas de un ISBN valido. No vamos a consultar catalogos hasta que repitas la lectura o lo ingreses manualmente.
+          </Text>
+          <View style={styles.decisionActions}>
+            <Pressable style={styles.secondaryButtonCompact} onPress={limpiarEscaner}>
+              <Text style={styles.secondaryText}>VOLVER A ESCANEAR</Text>
+            </Pressable>
+            <Pressable style={styles.secondaryButtonCompact} onPress={() => abrirModoManual('')}>
+              <Text style={styles.secondaryText}>INGRESAR MANUALMENTE</Text>
+            </Pressable>
+          </View>
+        </View>
+      );
+    }
+
+    if (scanStatus === ISBN_SCAN_STATUS.CANDIDATE && candidateIsbn) {
+      return (
+        <View style={styles.decisionPanel}>
+          <Ionicons name="checkmark-circle-outline" size={24} color={Theme.colors.accentInteractive} />
+          <Text style={styles.decisionTitle}>ISBN detectado</Text>
+          <Text style={styles.candidateISBN}>{candidateIsbn}</Text>
+          <Text style={styles.decisionText}>
+            Comparalo con el numero impreso en el libro. Si no coincide, no busques: ingresalo manualmente.
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Buscar este ISBN ${candidateIsbn}`}
+            style={({ pressed }) => [styles.confirmSearchButton, pressed && styles.segmentPressed, loading && styles.disabled]}
+            onPress={() => consultarISBNConfirmado(candidateIsbn)}
+            disabled={loading}
+          >
+            <Ionicons name="search" size={19} color={Theme.colors.background} />
+            <Text style={styles.confirmSearchText}>BUSCAR ESTE ISBN</Text>
+          </Pressable>
+          <View style={styles.decisionActions}>
+            <Pressable style={styles.secondaryButtonCompact} onPress={limpiarEscaner}>
+              <Text style={styles.secondaryText}>VOLVER A ESCANEAR</Text>
+            </Pressable>
+            <Pressable style={styles.secondaryButtonCompact} onPress={() => abrirModoManual('')}>
+              <Text style={styles.secondaryText}>CORREGIR MANUALMENTE</Text>
+            </Pressable>
+          </View>
+        </View>
+      );
+    }
+
+    return null;
+  }
+
   function PanelDiagnosticoISBN() {
     if (!IS_SCANNER_TEST) return null;
     const trace = isbnDiagnostics[0];
@@ -460,6 +653,7 @@ export default function AltaLibroScreen() {
       `Cámara: focus=${isFocused ? 'sí' : 'no'} loading=${loading ? 'sí' : 'no'} paused=${paused ? 'sí' : 'no'}`,
       `Permiso=${permission?.granted ? 'granted' : 'no'} torch=${torchEnabled ? 'on' : 'off'} ready=${cameraDiagnostic.ready ? 'sí' : 'no'}`,
       `Evento cámara: ${cameraDiagnostic.lastEvent}${cameraDiagnostic.mountError ? ` · ${cameraDiagnostic.mountError}` : ''}`,
+      `Escaneo: ${scanStatus} muestras=${scanSamples.length} candidato=${candidateIsbn || 'sin candidato'} confirmado=${confirmedIsbn || 'sin confirmar'}`,
     ];
     return (
       <View style={styles.diagnosticPanel} pointerEvents="none">
@@ -603,6 +797,7 @@ export default function AltaLibroScreen() {
                   ) : null}
                 </View>
               </View>
+              <PanelDecisionEscaneo />
               <PanelDiagnosticoISBN />
             </>
           )}
@@ -686,6 +881,14 @@ const styles = StyleSheet.create({
   messageBox: { flexDirection: 'row', alignItems: 'center', gap: Theme.spacing.sm, padding: Theme.spacing.lg, marginTop: Theme.spacing.xl, backgroundColor: Theme.colors.overlay, borderWidth: 1, borderColor: Theme.colors.strokeStrong, borderRadius: Theme.radii.sm },
   messageCopy: { flexShrink: 1, gap: Theme.spacing.xs },
   detectedCode: { color: Theme.colors.accentBright, fontFamily: Theme.typography.families.interfaceMedium, ...Theme.typography.label, textAlign: 'center' },
+  decisionPanel: { width: '100%', maxWidth: 360, alignItems: 'center', gap: Theme.spacing.sm, padding: Theme.spacing.lg, marginTop: Theme.spacing.md, backgroundColor: Theme.colors.overlay, borderWidth: 1, borderColor: Theme.colors.accentStroke, borderRadius: Theme.radii.md },
+  decisionTitle: { color: Theme.colors.textPrimary, fontFamily: Theme.typography.families.interfaceSemiBold, ...Theme.typography.cardTitle, textAlign: 'center' },
+  decisionText: { color: Theme.colors.textSecondary, fontFamily: Theme.typography.families.interface, ...Theme.typography.body, textAlign: 'center' },
+  candidateISBN: { color: Theme.colors.accentInteractive, fontFamily: Theme.typography.families.interfaceSemiBold, fontSize: 28, letterSpacing: 1.4, textAlign: 'center' },
+  confirmSearchButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: Theme.spacing.sm, alignSelf: 'stretch', paddingHorizontal: Theme.spacing.lg, backgroundColor: Theme.colors.accentInteractive, borderRadius: Theme.radii.md },
+  confirmSearchText: { color: Theme.colors.background, fontFamily: Theme.typography.families.interfaceSemiBold, ...Theme.typography.button },
+  decisionActions: { width: '100%', flexDirection: 'row', gap: Theme.spacing.sm },
+  secondaryButtonCompact: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: Theme.spacing.sm, backgroundColor: Theme.colors.surface, borderWidth: 1, borderColor: Theme.colors.strokeStrong, borderRadius: Theme.radii.md },
   diagnosticPanel: { width: '100%', maxWidth: 360, gap: 3, padding: Theme.spacing.sm, marginTop: Theme.spacing.sm, marginBottom: Theme.spacing.sm, backgroundColor: Theme.colors.overlay, borderWidth: 1, borderColor: Theme.colors.accentStroke, borderRadius: Theme.radii.sm },
   diagnosticTitle: { color: Theme.colors.accentBright, fontFamily: Theme.typography.families.interfaceSemiBold, ...Theme.typography.label },
   diagnosticText: { color: Theme.colors.textSecondary, fontFamily: Theme.typography.families.interface, fontSize: 10, lineHeight: 14 },

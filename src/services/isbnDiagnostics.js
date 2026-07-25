@@ -24,6 +24,9 @@ export function createISBNTrace({
     normalizedISBN: normalized,
     checksum,
     serviceISBN: '',
+    scanState: '',
+    candidates: [],
+    confirmedISBN: '',
     providerQueries: [],
     providerResponses: [],
     formISBN: '',
@@ -49,6 +52,23 @@ export function applyISBNDiagnosticEvent(trace, event) {
 
   if (event.stage === 'service_request') {
     return { ...trace, serviceISBN: event.isbn || trace.serviceISBN };
+  }
+
+  if (event.stage === 'scan_state') {
+    return {
+      ...trace,
+      scanState: event.scanState || trace.scanState,
+      candidates: event.candidates || trace.candidates,
+      displayedISBN: event.displayedISBN || trace.displayedISBN,
+    };
+  }
+
+  if (event.stage === 'confirmed_isbn') {
+    return {
+      ...trace,
+      confirmedISBN: event.isbn || trace.confirmedISBN,
+      displayedISBN: event.isbn || trace.displayedISBN,
+    };
   }
 
   if (event.stage === 'provider_request') {
@@ -103,6 +123,9 @@ export function summarizeTrace(trace) {
     `Raw: ${trace.rawCameraData || 'sin dato'}`,
     `Normalizado: ${trace.normalizedISBN || 'inválido'}`,
     `Checksum: ${trace.checksum}`,
+    trace.scanState ? `Estado: ${trace.scanState}` : '',
+    trace.candidates?.length ? `Candidatos: ${trace.candidates.join(', ')}` : '',
+    trace.confirmedISBN ? `Confirmado: ${trace.confirmedISBN}` : '',
     `Servicio: ${trace.serviceISBN || 'sin consulta'}`,
     `Formulario/UI: ${trace.formISBN || 'sin formulario'} / ${trace.displayedISBN || 'sin UI'}`,
     ...providerResponses,
