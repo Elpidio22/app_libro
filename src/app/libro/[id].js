@@ -86,12 +86,86 @@ function RatingStars({ value, editable = false, onChange }) {
   );
 }
 
+function numeroSeguro(valor) {
+  const numero = Number(valor);
+  return Number.isFinite(numero) ? numero : null;
+}
+
+function calcularProgreso(libro) {
+  const total = numeroSeguro(libro?.paginas_totales);
+  const actual = numeroSeguro(libro?.pagina_actual) ?? 0;
+  if (!total || total <= 0) {
+    return {
+      actual: Math.max(0, actual),
+      total: null,
+      porcentaje: libro?.estado === 'terminado' ? 100 : null,
+      ratio: libro?.estado === 'terminado' ? 1 : 0,
+      restante: null,
+      texto: 'Extensión no registrada',
+    };
+  }
+  const actualLimitado = libro?.estado === 'terminado'
+    ? total
+    : Math.min(total, Math.max(0, actual));
+  const ratio = Math.min(1, Math.max(0, actualLimitado / total));
+  return {
+    actual: actualLimitado,
+    total,
+    porcentaje: Math.round(ratio * 100),
+    ratio,
+    restante: Math.max(0, total - actualLimitado),
+    texto: `${actualLimitado} / ${total} páginas`,
+  };
+}
+
+function accionLecturaPrincipal(libro) {
+  if (libro?.estado === 'quiero leer') return 'EMPEZAR LECTURA';
+  if (libro?.estado === 'terminado' || libro?.estado === 'abandonado') return 'REGISTRAR SESIÓN';
+  return 'CONTINUAR LEYENDO';
+}
+
+function InfoRow({ label, value }) {
+  return (
+    <View style={styles.infoRow}>
+      <Text style={styles.infoLabel}>{label}</Text>
+      <Text style={styles.infoValue}>{value || 'No registrado'}</Text>
+    </View>
+  );
+}
+
+function ProgressSummary({ libro, compact = false }) {
+  const progreso = calcularProgreso(libro);
+  const porcentajeTexto = progreso.porcentaje == null ? '—' : `${progreso.porcentaje}%`;
+  return (
+    <View style={[styles.progressSummary, compact && styles.progressSummaryCompact]}>
+      <View style={styles.progressHeaderRow}>
+        <Text style={styles.progressLabel}>Progreso</Text>
+        <Text style={styles.progressPercent}>{porcentajeTexto}</Text>
+      </View>
+      <View
+        style={styles.progressTrack}
+        accessibilityRole="progressbar"
+        accessibilityLabel={`Progreso de lectura: ${porcentajeTexto}`}
+      >
+        <View style={[styles.progressFill, { width: `${Math.round(progreso.ratio * 100)}%` }]} />
+      </View>
+      <View style={styles.progressMetaRow}>
+        <Text style={styles.progressMeta}>{progreso.texto}</Text>
+        <Text style={styles.progressMeta}>
+          {progreso.restante == null ? 'Sin total' : `${progreso.restante} restantes`}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
 export default function LibroDetalleScreen() {
   const { scrollRef, keyboardHeight, onInputFocus, onScroll } = useKeyboardAwareScroll();
   const isMountedRef = useRef(false);
   const portadaTemporalRef = useRef(null);
   const isProcessingTagsRef = useRef(false);
   const libroPersistidoRef = useRef(null);
+  const centroLecturaYRef = useRef(0);
   const { id } = useLocalSearchParams();
   const router = useRouter();
   const [libro, setLibro] = useState(null);
@@ -369,32 +443,98 @@ export default function LibroDetalleScreen() {
     return <View style={styles.center}><ActivityIndicator size="large" color={Theme.colors.accentBright} /></View>;
   }
 
+  const etiquetasAsignadasVisibles = etiquetas.filter((etiqueta) => etiquetasAsignadas.has(etiqueta.uuid));
+  const accionPrincipal = accionLecturaPrincipal(libro);
+
   return (
     <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <View style={styles.topBar}>
+        <Pressable
+          onPress={() => router.back()}
+          style={({ pressed }) => [styles.topBarButton, pressed && styles.topBarButtonPressed]}
+          accessibilityRole="button"
+          accessibilityLabel="Volver a Biblioteca"
+        >
+          <Ionicons name="chevron-back" size={24} color={Theme.colors.textPrimary} />
+        </Pressable>
+        <View style={styles.topBarCopy}>
+          <Text style={styles.screenEyebrow}>{editando ? 'Modo edición' : 'Ficha del libro'}</Text>
+          <Text style={styles.screenTitle} numberOfLines={1}>{libro.titulo}</Text>
+        </View>
+        <Pressable
+          onPress={editando ? cancelarEdicion : () => setEditando(true)}
+          disabled={saving}
+          style={({ pressed }) => [styles.topBarAction, pressed && styles.topBarButtonPressed, saving && styles.disabled]}
+          accessibilityRole="button"
+          accessibilityLabel={editando ? 'Cancelar edición' : 'Editar libro'}
+        >
+          <Ionicons name={editando ? 'close' : 'create-outline'} size={21} color={Theme.colors.accentBright} />
+        </Pressable>
+      </View>
       <ScrollView
         ref={scrollRef}
         style={styles.scroll}
-        contentContainerStyle={[styles.content, Platform.OS === 'android' && { paddingBottom: 112 + keyboardHeight }]}
+        contentContainerStyle={[
+          styles.content,
+          !editando && styles.contentWithBottomAction,
+          editando && styles.editContent,
+          Platform.OS === 'android' && { paddingBottom: (editando ? 164 : 188) + keyboardHeight },
+        ]}
         onScroll={onScroll}
         scrollEventThrottle={16}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
         automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
       >
-        {libro.portada_url ? (
-          <Image source={{ uri: libro.portada_url }} style={styles.cover} />
-        ) : (
-          <View style={[styles.cover, styles.placeholder]}>
-            <Ionicons name="book-outline" size={58} color={Theme.colors.textTertiary} />
+        <PremiumCard style={styles.heroCard}>
+          <View style={styles.heroLayout}>
+            {libro.portada_url ? (
+              <Image source={{ uri: libro.portada_url }} style={styles.cover} accessibilityLabel="Portada del libro" />
+            ) : (
+              <View style={[styles.cover, styles.placeholder]} accessibilityLabel="Portada del libro">
+                <Ionicons name="book-outline" size={58} color={Theme.colors.textTertiary} />
+              </View>
+            )}
+            <View style={styles.heroCopy}>
+              <View style={styles.statusBadge} accessibilityRole="text" accessibilityLabel={`Estado: ${libro.estado}`}>
+                <View style={styles.statusDot} />
+                <Text style={styles.statusText}>{libro.estado}</Text>
+              </View>
+              <Text style={styles.museumTitle}>{libro.titulo}</Text>
+              <Text style={styles.museumAuthor}>{libro.autor || 'Autor desconocido'}</Text>
+              {!editando ? (
+                <>
+                  <ProgressSummary libro={libro} compact />
+                  <View style={styles.heroRating}>
+                    <Text style={styles.smallSectionTitle}>Valoración</Text>
+                    <RatingStars value={libro.calificacion} />
+                  </View>
+                </>
+              ) : null}
+            </View>
           </View>
-        )}
+        </PremiumCard>
 
         {editando ? <View style={styles.coverActions}>
-          <Pressable style={styles.coverButton} onPress={seleccionarPortada} disabled={saving}>
+          <Pressable
+            style={styles.coverButton}
+            onPress={seleccionarPortada}
+            disabled={saving}
+            accessibilityRole="button"
+            accessibilityLabel="Cambiar portada desde galería"
+            accessibilityState={{ disabled: saving }}
+          >
           <Ionicons name="image-outline" size={18} color={Theme.colors.textSecondary} />
             <Text style={styles.coverButtonText}>GALERÍA</Text>
           </Pressable>
-          <Pressable style={styles.coverButton} onPress={pegarPortada} disabled={saving}>
+          <Pressable
+            style={styles.coverButton}
+            onPress={pegarPortada}
+            disabled={saving}
+            accessibilityRole="button"
+            accessibilityLabel="Pegar imagen de portada"
+            accessibilityState={{ disabled: saving }}
+          >
           <Ionicons name="clipboard-outline" size={18} color={Theme.colors.textSecondary} />
             <Text style={styles.coverButtonText}>PEGAR IMAGEN</Text>
           </Pressable>
@@ -402,16 +542,52 @@ export default function LibroDetalleScreen() {
 
         {!editando ? (
           <>
-            <View style={styles.museumHeader}>
-              <View style={styles.statusBadge}><View style={styles.statusDot} /><Text style={styles.statusText}>{libro.estado}</Text></View>
-              <Text style={styles.museumTitle}>{libro.titulo}</Text>
-              <Text style={styles.museumAuthor}>{libro.autor || 'Autor desconocido'}</Text>
-            </View>
+            <PremiumCard style={styles.card}>
+              <Text style={styles.sectionTitle}>Resumen</Text>
+              <Text style={styles.notesText}>{libro.notas || 'Todavía no escribiste notas para este libro.'}</Text>
+            </PremiumCard>
+            <PremiumCard style={styles.card}>
+              <Text style={styles.sectionTitle}>Progreso</Text>
+              <ProgressSummary libro={libro} />
+            </PremiumCard>
             <PremiumCard style={styles.ratingCard}>
               <Text style={styles.sectionTitle}>Valoración</Text>
               <RatingStars value={libro.calificacion} />
             </PremiumCard>
-            <BookReadingCenter book={libro} onReload={cargarLibro} />
+            <View
+              style={styles.readingCenterSection}
+              onLayout={(event) => { centroLecturaYRef.current = event.nativeEvent.layout.y; }}
+            >
+              <Text style={styles.sectionTitle}>Centro de lectura</Text>
+              <Text style={styles.sectionHelp}>Sesiones, fechas, historial y ritmo sin perder el contexto de este libro.</Text>
+              <BookReadingCenter book={libro} onReload={cargarLibro} />
+            </View>
+            <PremiumCard style={styles.card}>
+              <Text style={styles.sectionTitle}>Notas</Text>
+              <Text style={[styles.notesText, !libro.notas && styles.emptyNotes]}>
+                {libro.notas || 'Todavía no hay notas guardadas para este libro.'}
+              </Text>
+            </PremiumCard>
+            <PremiumCard style={styles.card}>
+              <Text style={styles.sectionTitle}>Etiquetas</Text>
+              {etiquetasAsignadasVisibles.length ? (
+                <View style={styles.tags}>
+                  {etiquetasAsignadasVisibles.map((etiqueta) => (
+                    <View key={etiqueta.uuid} style={[styles.tagChip, styles.tagChipActive]}>
+                      <Text style={[styles.tagText, styles.tagTextActive]}>{etiqueta.nombre}</Text>
+                    </View>
+                  ))}
+                </View>
+              ) : (
+                <Text style={styles.emptyNotes}>Sin etiquetas asignadas.</Text>
+              )}
+            </PremiumCard>
+            <PremiumCard style={styles.card}>
+              <Text style={styles.sectionTitle}>Información del libro</Text>
+              <InfoRow label="ISBN" value={libro.isbn} />
+              <InfoRow label="Páginas" value={libro.paginas_totales ? String(libro.paginas_totales) : null} />
+              <InfoRow label="Agregado" value={String(libro.fecha_agregado || '').slice(0, 10)} />
+            </PremiumCard>
           </>
         ) : null}
 
@@ -429,10 +605,17 @@ export default function LibroDetalleScreen() {
           <Text style={styles.sectionTitle}>Estado de lectura</Text>
           <View style={styles.states}>
             {ESTADOS.map((estado) => (
-              <Pressable key={estado} onPress={() => {
-                cambiarCampo('estado', estado);
-                if (estado === 'terminado' && !libro.fecha_fin) cambiarCampo('fecha_fin', fechaLocalISO());
-              }} style={[styles.stateButton, libro.estado === estado && styles.stateButtonActive]}>
+              <Pressable
+                key={estado}
+                onPress={() => {
+                  cambiarCampo('estado', estado);
+                  if (estado === 'terminado' && !libro.fecha_fin) cambiarCampo('fecha_fin', fechaLocalISO());
+                }}
+                style={[styles.stateButton, libro.estado === estado && styles.stateButtonActive]}
+                accessibilityRole="button"
+                accessibilityLabel={`Cambiar estado a ${estado}`}
+                accessibilityState={{ selected: libro.estado === estado }}
+              >
                 <Text style={[styles.stateText, libro.estado === estado && styles.stateTextActive]}>{estado}</Text>
               </Pressable>
             ))}
@@ -512,22 +695,44 @@ export default function LibroDetalleScreen() {
           </View>
         </PremiumCard>
 
-        <PremiumButton style={styles.saveButton} onPress={guardar} disabled={saving}>
+        <PremiumButton style={styles.saveButton} onPress={guardar} disabled={saving} accessibilityLabel="Guardar crónica">
           {saving ? <ActivityIndicator color={Theme.colors.textPrimary} /> : <Text style={styles.saveText}>GUARDAR CRÓNICA</Text>}
         </PremiumButton>
-        <Pressable style={styles.cancelButton} onPress={cancelarEdicion} disabled={saving}>
+        <Pressable
+          style={styles.cancelButton}
+          onPress={cancelarEdicion}
+          disabled={saving}
+          accessibilityRole="button"
+          accessibilityLabel="Cancelar edición"
+          accessibilityState={{ disabled: saving }}
+        >
           <Text style={styles.coverButtonText}>CANCELAR EDICIÓN</Text>
         </Pressable>
-        <Pressable style={styles.deleteButton} onPress={confirmarEliminacion} disabled={saving}>
+        <Pressable
+          style={styles.deleteButton}
+          onPress={confirmarEliminacion}
+          disabled={saving}
+          accessibilityRole="button"
+          accessibilityLabel="Eliminar libro"
+          accessibilityState={{ disabled: saving }}
+        >
           <Ionicons name="trash-outline" size={19} color={Theme.colors.textPrimary} />
           <Text style={styles.deleteText}>ELIMINAR LIBRO</Text>
         </Pressable>
         </> : null}
       </ScrollView>
       {!editando ? (
-        <Pressable style={({ pressed }) => [styles.fab, pressed && styles.fabPressed]} onPress={() => setEditando(true)} accessibilityRole="button" accessibilityLabel="Editar libro">
-          <Ionicons name="create-outline" size={24} color={Theme.colors.textPrimary} />
-        </Pressable>
+        <View style={styles.bottomActionBar}>
+          <Pressable
+            style={({ pressed }) => [styles.bottomPrimaryAction, pressed && styles.bottomPrimaryActionPressed]}
+            onPress={() => scrollRef.current?.scrollTo({ y: centroLecturaYRef.current, animated: true })}
+            accessibilityRole="button"
+            accessibilityLabel={`Ir al centro de lectura: ${accionPrincipal}`}
+          >
+            <Text style={styles.bottomPrimaryText}>{accionPrincipal}</Text>
+            <Ionicons name="arrow-down" size={18} color={Theme.colors.textPrimary} />
+          </Pressable>
+        </View>
       ) : null}
     </KeyboardAvoidingView>
   );
@@ -537,9 +742,23 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Theme.colors.background },
   scroll: { flex: 1 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: Theme.colors.background },
-  content: { alignItems: 'center', padding: Theme.spacing.xl, paddingBottom: 112 },
-  cover: { width: 210, height: 315, borderRadius: Theme.radii.lg, backgroundColor: Theme.colors.surface, marginBottom: Theme.spacing.xl, ...Theme.shadows.modal },
+  topBar: { minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: Theme.spacing.md, paddingHorizontal: Theme.spacing.lg, paddingTop: Theme.spacing.sm, paddingBottom: Theme.spacing.sm, backgroundColor: Theme.colors.background, borderBottomWidth: 1, borderBottomColor: Theme.colors.stroke },
+  topBarButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: Theme.radii.pill, backgroundColor: Theme.colors.surface },
+  topBarAction: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: Theme.radii.pill, backgroundColor: Theme.colors.surfaceElevated, borderWidth: 1, borderColor: Theme.colors.strokeStrong },
+  topBarButtonPressed: { backgroundColor: Theme.colors.surfacePressed, borderColor: Theme.colors.accentStroke },
+  topBarCopy: { flex: 1, minWidth: 0 },
+  screenEyebrow: { color: Theme.colors.textTertiary, fontFamily: Theme.typography.families.interfaceMedium, ...Theme.typography.label, textTransform: 'uppercase' },
+  screenTitle: { marginTop: 2, color: Theme.colors.textPrimary, fontFamily: Theme.typography.families.interfaceSemiBold, ...Theme.typography.cardTitle },
+  content: { alignItems: 'stretch', padding: Theme.spacing.lg, paddingBottom: 112 },
+  contentWithBottomAction: { paddingBottom: 188 },
+  editContent: { paddingBottom: 164 },
+  cover: { width: 128, height: 192, borderRadius: Theme.radii.lg, backgroundColor: Theme.colors.surface, ...Theme.shadows.modal },
   placeholder: { alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: Theme.colors.stroke },
+  heroCard: { width: '100%', padding: Theme.spacing.lg, marginBottom: Theme.spacing.lg },
+  heroLayout: { flexDirection: 'row', alignItems: 'flex-start', gap: Theme.spacing.lg },
+  heroCopy: { flex: 1, minWidth: 0 },
+  heroRating: { marginTop: Theme.spacing.lg, alignItems: 'flex-start' },
+  smallSectionTitle: { color: Theme.colors.textSecondary, fontFamily: Theme.typography.families.interfaceMedium, ...Theme.typography.label, marginBottom: Theme.spacing.sm, textTransform: 'uppercase' },
   coverActions: { width: '100%', flexDirection: 'row', gap: Theme.spacing.sm, marginBottom: Theme.spacing.lg },
   coverButton: { flex: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: Theme.spacing.sm, paddingHorizontal: Theme.spacing.md, backgroundColor: Theme.colors.surface, borderWidth: 1, borderColor: Theme.colors.strokeStrong, borderRadius: Theme.radii.md },
   coverButtonText: { color: Theme.colors.textSecondary, fontFamily: Theme.typography.families.interfaceMedium, ...Theme.typography.label },
@@ -578,12 +797,25 @@ const styles = StyleSheet.create({
   deleteButton: { width: '100%', minHeight: 50, flexDirection: 'row', gap: Theme.spacing.sm, alignItems: 'center', justifyContent: 'center', marginTop: Theme.spacing.xl, backgroundColor: Theme.colors.accentPressed, borderWidth: 1, borderColor: Theme.colors.accentStroke, borderRadius: Theme.radii.md },
   deleteText: { color: Theme.colors.textPrimary, fontFamily: Theme.typography.families.interfaceSemiBold, ...Theme.typography.button },
   disabled: { opacity: 0.55 },
-  museumHeader: { width: '100%', alignItems: 'center', marginBottom: Theme.spacing.xxl },
-  statusBadge: { minHeight: 32, flexDirection: 'row', alignItems: 'center', gap: Theme.spacing.sm, paddingHorizontal: Theme.spacing.md, marginBottom: Theme.spacing.lg, backgroundColor: Theme.colors.surfacePressed, borderWidth: 1, borderColor: Theme.colors.strokeFocus, borderRadius: Theme.radii.pill },
+  statusBadge: { alignSelf: 'flex-start', minHeight: 32, flexDirection: 'row', alignItems: 'center', gap: Theme.spacing.sm, paddingHorizontal: Theme.spacing.md, marginBottom: Theme.spacing.md, backgroundColor: Theme.colors.surfacePressed, borderWidth: 1, borderColor: Theme.colors.strokeFocus, borderRadius: Theme.radii.pill },
   statusDot: { width: 7, height: 7, backgroundColor: Theme.colors.accentInteractive, borderRadius: Theme.radii.pill },
   statusText: { color: Theme.colors.textPrimary, fontFamily: Theme.typography.families.interfaceSemiBold, ...Theme.typography.label, textTransform: 'uppercase' },
-  museumTitle: { color: Theme.colors.textPrimary, fontFamily: Theme.typography.families.interfaceSemiBold, ...Theme.typography.display, textAlign: 'center' },
-  museumAuthor: { marginTop: Theme.spacing.sm, color: Theme.colors.textSecondary, fontFamily: Theme.typography.families.interface, ...Theme.typography.body, textAlign: 'center' },
+  museumTitle: { color: Theme.colors.textPrimary, fontFamily: Theme.typography.families.interfaceSemiBold, ...Theme.typography.title },
+  museumAuthor: { marginTop: Theme.spacing.sm, color: Theme.colors.textSecondary, fontFamily: Theme.typography.families.interface, ...Theme.typography.body },
+  progressSummary: { width: '100%', marginTop: Theme.spacing.sm },
+  progressSummaryCompact: { marginTop: Theme.spacing.lg },
+  progressHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Theme.spacing.md },
+  progressLabel: { color: Theme.colors.textSecondary, fontFamily: Theme.typography.families.interfaceMedium, ...Theme.typography.label, textTransform: 'uppercase' },
+  progressPercent: { color: Theme.colors.accentBright, fontFamily: Theme.typography.families.interfaceSemiBold, fontSize: 20, lineHeight: 25 },
+  progressTrack: { height: 9, overflow: 'hidden', marginTop: Theme.spacing.sm, borderRadius: Theme.radii.pill, backgroundColor: Theme.colors.surfacePressed, borderWidth: 1, borderColor: Theme.colors.stroke },
+  progressFill: { height: '100%', minWidth: 2, borderRadius: Theme.radii.pill, backgroundColor: Theme.colors.accentInteractive },
+  progressMetaRow: { flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', gap: Theme.spacing.sm, marginTop: Theme.spacing.sm },
+  progressMeta: { color: Theme.colors.textSecondary, fontFamily: Theme.typography.families.interface, ...Theme.typography.secondary },
+  readingCenterSection: { width: '100%', marginBottom: Theme.spacing.lg },
+  sectionHelp: { marginTop: -Theme.spacing.sm, marginBottom: Theme.spacing.md, color: Theme.colors.textSecondary, fontFamily: Theme.typography.families.interface, ...Theme.typography.secondary },
+  infoRow: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Theme.spacing.md, borderTopWidth: 1, borderTopColor: Theme.colors.stroke },
+  infoLabel: { color: Theme.colors.textTertiary, fontFamily: Theme.typography.families.interfaceMedium, ...Theme.typography.label, textTransform: 'uppercase' },
+  infoValue: { flex: 1, color: Theme.colors.textPrimary, fontFamily: Theme.typography.families.interface, ...Theme.typography.body, textAlign: 'right' },
   readCard: { width: '100%', marginBottom: Theme.spacing.lg },
   sessionCard: { backgroundColor: Theme.colors.surfaceElevated },
   sessionHeading: { flexDirection: 'row', alignItems: 'center', gap: Theme.spacing.md },
@@ -601,6 +833,8 @@ const styles = StyleSheet.create({
   readDivider: { height: 1, backgroundColor: Theme.colors.stroke },
   notesText: { color: Theme.colors.textPrimary, fontFamily: Theme.typography.families.interface, ...Theme.typography.body },
   emptyNotes: { color: Theme.colors.textTertiary, fontStyle: 'italic' },
-  fab: { position: 'absolute', right: Theme.spacing.xl, bottom: Theme.spacing.xl, width: 58, height: 58, alignItems: 'center', justifyContent: 'center', backgroundColor: Theme.colors.accentInteractive, borderRadius: Theme.radii.pill, borderWidth: 1, borderColor: Theme.colors.strokeFocus, shadowColor: Theme.colors.accent, shadowOpacity: 0.38, shadowRadius: 14, shadowOffset: { width: 0, height: 7 }, elevation: 8 },
-  fabPressed: { backgroundColor: Theme.colors.accentPressed, transform: [{ scale: 0.96 }] },
+  bottomActionBar: { position: 'absolute', left: 0, right: 0, bottom: 0, padding: Theme.spacing.lg, paddingTop: Theme.spacing.md, backgroundColor: Theme.colors.overlay, borderTopWidth: 1, borderTopColor: Theme.colors.strokeStrong },
+  bottomPrimaryAction: { minHeight: 54, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: Theme.spacing.sm, borderRadius: Theme.radii.lg, backgroundColor: Theme.colors.accentInteractive, borderWidth: 1, borderColor: Theme.colors.strokeFocus },
+  bottomPrimaryActionPressed: { backgroundColor: Theme.colors.accentPressed, transform: [{ scale: Theme.motion.pressScale }] },
+  bottomPrimaryText: { color: Theme.colors.textPrimary, fontFamily: Theme.typography.families.interfaceSemiBold, ...Theme.typography.button },
 });

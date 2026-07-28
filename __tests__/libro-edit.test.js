@@ -28,6 +28,7 @@ const SQLite = require('expo-sqlite');
 const FileSystem = require('expo-file-system');
 const database = require('../src/database');
 const LibroDetalleScreen = require('../src/app/libro/[id]').default;
+const { __router: router } = require('expo-router');
 
 describe('edición de la ficha del libro', () => {
   let consoleError;
@@ -41,6 +42,9 @@ describe('edición de la ficha del libro', () => {
     Image.getSize = jest.fn((uri, success) => success(700, 1050));
     jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
+    router.back.mockClear();
+    router.replace.mockClear();
+    router.push.mockClear();
     await database.inicializarBaseDeDatos();
     const db = await database.getDatabase();
     await db.execAsync(`
@@ -68,9 +72,9 @@ describe('edición de la ficha del libro', () => {
     consoleError.mockRestore();
   });
 
-  async function renderFicha() {
+  async function renderFicha(expectedTitle = 'Libro editable') {
     const view = await render(<LibroDetalleScreen />);
-    await waitFor(() => expect(view.getByText('Libro editable')).toBeTruthy());
+    await waitFor(() => expect(view.getAllByText(expectedTitle).length).toBeGreaterThan(0));
     return view;
   }
 
@@ -96,11 +100,66 @@ describe('edición de la ficha del libro', () => {
     });
   }
 
+  test('muestra botón volver visible y accesible', async () => {
+    const view = await renderFicha();
+    const volver = view.getByLabelText('Volver a Biblioteca');
+
+    expect(volver.props.accessibilityRole).toBe('button');
+    await presionarPorEtiqueta(view, 'Volver a Biblioteca');
+    expect(router.back).toHaveBeenCalledTimes(1);
+  });
+
+  test('el título largo admite más de una línea en el hero', async () => {
+    const tituloLargo = 'Una biblioteca imposible para un lector que todavía conversa con sus fantasmas';
+    await database.actualizarLibro(1, { titulo: tituloLargo });
+
+    const view = await renderFicha(tituloLargo);
+    const titulos = view.getAllByText(tituloLargo);
+
+    expect(titulos.some((node) => node.props.numberOfLines !== 1)).toBe(true);
+  });
+
+  test('portada, autor, estado y progreso aparecen en modo lectura', async () => {
+    const view = await renderFicha();
+
+    expect(view.getByLabelText('Portada del libro')).toBeTruthy();
+    expect(view.getByText('Autora')).toBeTruthy();
+    expect(view.getByLabelText('Estado: leyendo')).toBeTruthy();
+    expect(view.getAllByText('10 / 120 páginas').length).toBeGreaterThan(0);
+    expect(view.getAllByText('8%').length).toBeGreaterThan(0);
+    expect(view.getAllByLabelText('Progreso de lectura: 8%').length).toBeGreaterThan(0);
+  });
+
+  test('la acción principal aparece solo en modo lectura', async () => {
+    const view = await renderFicha();
+
+    expect(view.getByLabelText('Ir al centro de lectura: CONTINUAR LEYENDO')).toBeTruthy();
+    await abrirEdicion(view);
+    expect(view.queryByLabelText('Ir al centro de lectura: CONTINUAR LEYENDO')).toBeNull();
+  });
+
+  test('centro de lectura, notas, etiquetas e información siguen disponibles', async () => {
+    const view = await renderFicha();
+
+    expect(view.getByText('Centro de lectura')).toBeTruthy();
+    expect(view.getAllByText('Notas').length).toBeGreaterThan(0);
+    expect(view.getByText('Etiquetas')).toBeTruthy();
+    expect(view.getByText(/Informaci.n del libro/)).toBeTruthy();
+  });
+
+  test('no duplica la acción real de iniciar sesión', async () => {
+    await database.actualizarLibro(1, { estado: 'quiero leer' });
+    const view = await renderFicha();
+
+    expect(view.getByLabelText('Ir al centro de lectura: EMPEZAR LECTURA')).toBeTruthy();
+    expect(view.getAllByText(/INICIAR SESI/).length).toBe(1);
+  });
+
   test('muestra Sin valorar cuando no existe calificación', async () => {
     const view = await renderFicha();
 
-    expect(view.getByText('Valoración')).toBeTruthy();
-    expect(view.getByText('Sin valorar')).toBeTruthy();
+    expect(view.getAllByText(/Valoraci/).length).toBeGreaterThan(0);
+    expect(view.getAllByText('Sin valorar').length).toBeGreaterThan(0);
   });
 
   test('muestra la calificación existente al abrir la ficha', async () => {
@@ -108,7 +167,7 @@ describe('edición de la ficha del libro', () => {
 
     const view = await renderFicha();
 
-    expect(view.getByText('4 de 5 estrellas')).toBeTruthy();
+    expect(view.getAllByText('4 de 5 estrellas').length).toBeGreaterThan(0);
   });
 
   test('entrar en edición conserva el valor actual y expone estrellas accesibles', async () => {
@@ -168,7 +227,7 @@ describe('edición de la ficha del libro', () => {
     await waitFor(() => expect(view.getByText('2 de 5 estrellas')).toBeTruthy());
     await presionarTexto(view, 'CANCELAR EDICIÓN');
 
-    await waitFor(() => expect(view.getByText('Sin valorar')).toBeTruthy());
+    await waitFor(() => expect(view.getAllByText('Sin valorar').length).toBeGreaterThan(0));
     expect((await database.obtenerLibroPorId(1)).calificacion).toBeNull();
   });
 
