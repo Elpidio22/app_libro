@@ -295,7 +295,7 @@ describe('integridad de database.js', () => {
     const documento = await database.crearDocumentoBackupJSON();
     const backup = JSON.parse(documento.contenido);
 
-    expect(backup).toMatchObject({ tipo: 'mi-biblioteca-backup', version: 6 });
+    expect(backup).toMatchObject({ tipo: 'mi-biblioteca-backup', version: 7 });
     expect(backup.libros).toEqual([expect.objectContaining({ uuid: book.uuid })]);
     expect(backup.lista_compras).toEqual([expect.objectContaining({ titulo: 'Deseo respaldado' })]);
     expect(backup.etiquetas).toEqual([expect.objectContaining({ uuid: etiqueta.uuid, nombre: 'Favoritos' })]);
@@ -310,6 +310,15 @@ describe('integridad de database.js', () => {
         pagina_inicio: 12,
         pagina_fin: null,
         duracion_segundos: null,
+        estado: 'activa',
+        origen: 'cronometro',
+        nota: null,
+        duracion_acumulada_segundos: 0,
+        ultimo_inicio: expect.any(String),
+        pausada_en: null,
+        fecha_creacion: expect.any(String),
+        fecha_actualizacion: expect.any(String),
+        editada: 0,
       }),
     ]);
   });

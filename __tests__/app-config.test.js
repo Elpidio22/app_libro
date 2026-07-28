@@ -14,29 +14,40 @@ function configFor(variant) {
 }
 
 describe('variantes de la aplicación', () => {
-  test('producción conserva identidad y package', () => {
-    expect(configFor('production')).toMatchObject({
+  test('producción conserva identidad y no hereda versionCode del puente', () => {
+    const config = configFor('production');
+
+    expect(config).toMatchObject({
       name: 'Mi Biblioteca',
       scheme: 'applibro',
       android: { package: 'com.elpidioluna.mibiblioteca' },
       extra: { appVariant: 'production' },
     });
+    expect(config.android.versionCode).toBeUndefined();
   });
 
-  test('development conserva su identidad independiente', () => {
-    expect(configFor('development')).toMatchObject({
+  test('development conserva identidad independiente y no hereda versionCode del puente', () => {
+    const config = configFor('development');
+
+    expect(config).toMatchObject({
       name: 'Mi Biblioteca Dev',
       scheme: 'mibiblioteca-dev',
       android: { package: 'com.elpidioluna.mibiblioteca.dev' },
       extra: { appVariant: 'development' },
     });
+    expect(config.android.versionCode).toBeUndefined();
   });
 
-  test('preview tiene package, scheme y nombre exclusivos', () => {
-    expect(configFor('preview')).toMatchObject({
+  test('preview puente tiene package, scheme y versionCode exclusivos', () => {
+    const config = configFor('preview');
+
+    expect(config).toMatchObject({
       name: 'Mi Biblioteca Prueba',
       scheme: 'mi-biblioteca-preview',
-      android: { package: 'com.elpidioluna.mibiblioteca.preview' },
+      android: {
+        package: 'com.elpidioluna.mibiblioteca.preview',
+        versionCode: 2,
+      },
       extra: { appVariant: 'preview' },
     });
   });

@@ -23,8 +23,8 @@ import {
 } from './services/backupFileService';
 
 const DATABASE_NAME = 'biblioteca.db';
-const BACKUP_VERSION = 6;
-const DATABASE_VERSION = 6;
+export const BACKUP_VERSION = 7;
+export const DATABASE_VERSION = 6;
 const ESTADOS_VALIDOS = ['quiero leer', 'leyendo', 'terminado', 'abandonado'];
 
 let databasePromise;
@@ -53,6 +53,87 @@ export function getDatabase() {
 function normalizarISBN(isbn) {
   const normalizado = String(isbn || '').replace(/[^0-9Xx]/g, '').toUpperCase();
   return normalizado || null;
+}
+
+function textoLimpio(value) {
+  return String(value ?? '').trim();
+}
+
+function normalizarClaveTexto(value) {
+  return textoLimpio(value)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .toLocaleLowerCase('es');
+}
+
+function uuidDeterministico(prefix, ...parts) {
+  const seed = parts.map(normalizarClaveTexto).join('|');
+  let hashA = 2166136261;
+  let hashB = 2246822519;
+  for (let index = 0; index < seed.length; index += 1) {
+    hashA = Math.imul(hashA ^ seed.charCodeAt(index), 16777619);
+    hashB = Math.imul(hashB ^ seed.charCodeAt(index), 3266489917);
+  }
+  return `${prefix}-${(hashA >>> 0).toString(16).padStart(8, '0')}-${(hashB >>> 0).toString(16).padStart(8, '0')}`;
+}
+
+function fechaTextoONull(value) {
+  const text = textoLimpio(value);
+  return text || null;
+}
+
+function timestampONull(value) {
+  const text = textoLimpio(value);
+  if (!text) return null;
+  return Number.isFinite(Date.parse(text)) ? text : null;
+}
+
+function enteroNoNegativoONull(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const number = Number(value);
+  return Number.isInteger(number) && number >= 0 ? number : null;
+}
+
+function derivarEstadoSesionHistorica(sesion) {
+  if (!fechaTextoONull(sesion?.hora_fin)) return 'activa';
+  if (sesion?.pagina_fin === null && Number(sesion?.paginas_leidas || 0) === 0) return 'pendiente';
+  return 'completada';
+}
+
+export function transformarSesionHistoricaParaBackupV7(sesion) {
+  const libroUuid = normalizarUUID(sesion?.libro_uuid) || fechaTextoONull(sesion?.libro_uuid);
+  const horaInicio = timestampONull(sesion?.hora_inicio) || fechaTextoONull(sesion?.hora_inicio);
+  const horaFin = timestampONull(sesion?.hora_fin);
+  const estado = derivarEstadoSesionHistorica(sesion);
+  const duracion = enteroNoNegativoONull(sesion?.duracion_segundos);
+  const duracionDerivada = duracion ?? (
+    horaInicio && horaFin && Date.parse(horaFin) >= Date.parse(horaInicio)
+      ? Math.floor((Date.parse(horaFin) - Date.parse(horaInicio)) / 1000)
+      : null
+  );
+
+  return {
+    ...sesion,
+    uuid: normalizarUUID(sesion?.uuid) || uuidDeterministico('legacy-session', libroUuid, horaInicio),
+    libro_uuid: libroUuid,
+    fecha: fechaTextoONull(sesion?.fecha),
+    hora_inicio: horaInicio,
+    hora_fin: estado === 'activa' ? null : horaFin,
+    paginas_leidas: enteroNoNegativoONull(sesion?.paginas_leidas) ?? 0,
+    pagina_inicio: enteroNoNegativoONull(sesion?.pagina_inicio),
+    pagina_fin: estado === 'pendiente' ? null : enteroNoNegativoONull(sesion?.pagina_fin),
+    duracion_segundos: duracionDerivada,
+    estado,
+    origen: 'cronometro',
+    nota: null,
+    duracion_acumulada_segundos: estado === 'activa' ? 0 : (duracionDerivada ?? 0),
+    ultimo_inicio: estado === 'activa' ? horaInicio : null,
+    pausada_en: null,
+    fecha_creacion: horaInicio,
+    fecha_actualizacion: horaFin || horaInicio,
+    editada: 0,
+  };
 }
 
 function enteroNoNegativo(value) {
@@ -806,17 +887,23 @@ export async function marcarComoAdquirido(idDeseo, titulo = null, autor = null) 
   return nuevoLibroId;
 }
 
-async function serializarLibroParaBackup(libro) {
+async function serializarLibroParaBackup(libro, advertencias) {
   let portadaBase64 = null;
   if (libro.portada_url?.startsWith('file://')) {
     try {
       const portada = new File(libro.portada_url);
       if (portada.exists) portadaBase64 = await portada.base64();
+      else advertencias.portadas_no_incluidas += 1;
     } catch (error) {
       console.warn(`No se pudo incluir la portada del libro ${libro.id} en el backup.`, error);
+      advertencias.portadas_no_incluidas += 1;
     }
   }
-  return { ...libro, portada_base64: portadaBase64 };
+  return {
+    ...libro,
+    fecha_inicio_lectura: fechaTextoONull(libro.fecha_inicio_lectura),
+    portada_base64: portadaBase64,
+  };
 }
 
 export async function crearDocumentoBackupJSON(fecha = new Date()) {
@@ -831,10 +918,12 @@ export async function crearDocumentoBackupJSON(fecha = new Date()) {
       sesiones_lectura: await transaction.getAllAsync('SELECT * FROM sesiones_lectura ORDER BY id'),
     };
   });
+  const advertenciasExportacion = { portadas_no_incluidas: 0 };
   const librosConPortada = [];
   for (const libro of snapshot.libros) {
-    librosConPortada.push(await serializarLibroParaBackup(libro));
+    librosConPortada.push(await serializarLibroParaBackup(libro, advertenciasExportacion));
   }
+  const sesionesCompatibles = snapshot.sesiones_lectura.map(transformarSesionHistoricaParaBackupV7);
   const backup = {
     tipo: 'mi-biblioteca-backup',
     version: BACKUP_VERSION,
@@ -843,7 +932,8 @@ export async function crearDocumentoBackupJSON(fecha = new Date()) {
     lista_compras: snapshot.lista_compras,
     etiquetas: snapshot.etiquetas,
     libro_etiquetas: snapshot.libro_etiquetas,
-    sesiones_lectura: snapshot.sesiones_lectura,
+    sesiones_lectura: sesionesCompatibles,
+    advertencias_exportacion: advertenciasExportacion,
   };
 
   return {
