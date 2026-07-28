@@ -38,7 +38,7 @@ describe('variantes de la aplicación', () => {
     expect(config.android.versionCode).toBeUndefined();
   });
 
-  test('preview tiene package, scheme, nombre exclusivos y versionCode 2', () => {
+  test('preview tiene package, scheme, nombre exclusivos y versionCode 3', () => {
     const config = configFor('preview');
 
     expect(config).toMatchObject({
@@ -46,7 +46,7 @@ describe('variantes de la aplicación', () => {
       scheme: 'mi-biblioteca-preview',
       android: {
         package: 'com.elpidioluna.mibiblioteca.preview',
-        versionCode: 2,
+        versionCode: 3,
       },
       extra: { appVariant: 'preview' },
     });
