@@ -22,23 +22,35 @@ jest.mock('@expo/vector-icons', () => {
   return { Ionicons: (props) => React.createElement('Ionicons', props) };
 });
 
-const { fireEvent, render, waitFor } = require('@testing-library/react-native');
+const { act, fireEvent, render, waitFor } = require('@testing-library/react-native');
 const { Alert, Image } = require('react-native');
 const SQLite = require('expo-sqlite');
 const FileSystem = require('expo-file-system');
 const database = require('../src/database');
 const LibroDetalleScreen = require('../src/app/libro/[id]').default;
 
-describe('edición de portada desde la ficha del libro', () => {
+describe('edición de la ficha del libro', () => {
   let consoleError;
 
-  beforeEach(async () => {
+  beforeAll(() => {
     SQLite.__reset();
+  });
+
+  beforeEach(async () => {
     FileSystem.__reset();
     Image.getSize = jest.fn((uri, success) => success(700, 1050));
     jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
     await database.inicializarBaseDeDatos();
+    const db = await database.getDatabase();
+    await db.execAsync(`
+      DELETE FROM sesiones_lectura;
+      DELETE FROM libro_etiquetas;
+      DELETE FROM etiquetas;
+      DELETE FROM lista_compras;
+      DELETE FROM mis_libros;
+      DELETE FROM sqlite_sequence;
+    `);
     await database.insertarLibro({
       titulo: 'Libro editable',
       autor: 'Autora',
@@ -56,18 +68,153 @@ describe('edición de portada desde la ficha del libro', () => {
     consoleError.mockRestore();
   });
 
-  test('revierte físicamente la portada si guardar desde la UI falla', async () => {
-    const screen = await render(<LibroDetalleScreen />);
-    await waitFor(() => expect(screen.getByText('Libro editable')).toBeTruthy());
+  async function renderFicha() {
+    const view = await render(<LibroDetalleScreen />);
+    await waitFor(() => expect(view.getByText('Libro editable')).toBeTruthy());
+    return view;
+  }
 
-    await fireEvent.press(screen.getByLabelText('Editar libro'));
-    await fireEvent.press(screen.getByText('GALERÍA'));
+  async function abrirEdicion(view) {
+    await act(async () => {
+      fireEvent.press(view.getByLabelText('Editar libro'));
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(view.getByText('GUARDAR CRÓNICA')).toBeTruthy());
+  }
+
+  async function presionarPorEtiqueta(view, etiqueta) {
+    await act(async () => {
+      fireEvent.press(view.getByLabelText(etiqueta));
+      await Promise.resolve();
+    });
+  }
+
+  async function presionarTexto(view, texto) {
+    await act(async () => {
+      fireEvent.press(view.getByText(texto));
+      await Promise.resolve();
+    });
+  }
+
+  test('muestra Sin valorar cuando no existe calificación', async () => {
+    const view = await renderFicha();
+
+    expect(view.getByText('Valoración')).toBeTruthy();
+    expect(view.getByText('Sin valorar')).toBeTruthy();
+  });
+
+  test('muestra la calificación existente al abrir la ficha', async () => {
+    await database.actualizarLibro(1, { calificacion: 4 });
+
+    const view = await renderFicha();
+
+    expect(view.getByText('4 de 5 estrellas')).toBeTruthy();
+  });
+
+  test('entrar en edición conserva el valor actual y expone estrellas accesibles', async () => {
+    await database.actualizarLibro(1, { calificacion: 3 });
+    const view = await renderFicha();
+
+    await abrirEdicion(view);
+
+    expect(view.getByText('3 de 5 estrellas')).toBeTruthy();
+    expect(view.getByLabelText('Valorar con 3 de 5 estrellas').props.accessibilityState).toMatchObject({
+      selected: true,
+    });
+    [1, 2, 3, 4, 5].forEach((valor) => {
+      expect(view.getByLabelText(`Valorar con ${valor} de 5 estrellas`)).toBeTruthy();
+    });
+  });
+
+  test('seleccionar una estrella cambia solo el estado local hasta guardar', async () => {
+    const view = await renderFicha();
+
+    await abrirEdicion(view);
+    await presionarPorEtiqueta(view, 'Valorar con 4 de 5 estrellas');
+
+    await waitFor(() => expect(view.getByText('4 de 5 estrellas')).toBeTruthy());
+    expect((await database.obtenerLibroPorId(1)).calificacion).toBeNull();
+  });
+
+  test('guardar persiste calificación sin alterar otros campos', async () => {
+    const antes = await database.obtenerLibroPorId(1);
+    const view = await renderFicha();
+
+    await abrirEdicion(view);
+    await presionarPorEtiqueta(view, 'Valorar con 5 de 5 estrellas');
+    await presionarTexto(view, 'GUARDAR CRÓNICA');
+
+    await waitFor(() => expect(Alert.alert).toHaveBeenCalledWith(
+      'Crónica guardada',
+      'Los cambios fueron guardados en el dispositivo.'
+    ));
+    const despues = await database.obtenerLibroPorId(1);
+    expect(despues).toMatchObject({
+      titulo: antes.titulo,
+      autor: antes.autor,
+      paginas_totales: antes.paginas_totales,
+      pagina_actual: antes.pagina_actual,
+      estado: antes.estado,
+      notas: antes.notas,
+      calificacion: 5,
+    });
+  });
+
+  test('cancelar descarta el cambio local de calificación', async () => {
+    const view = await renderFicha();
+
+    await abrirEdicion(view);
+    await presionarPorEtiqueta(view, 'Valorar con 2 de 5 estrellas');
+    await waitFor(() => expect(view.getByText('2 de 5 estrellas')).toBeTruthy());
+    await presionarTexto(view, 'CANCELAR EDICIÓN');
+
+    await waitFor(() => expect(view.getByText('Sin valorar')).toBeTruthy());
+    expect((await database.obtenerLibroPorId(1)).calificacion).toBeNull();
+  });
+
+  test('puede cambiarse de una valoración a otra antes de guardar', async () => {
+    await database.actualizarLibro(1, { calificacion: 2 });
+    const view = await renderFicha();
+
+    await abrirEdicion(view);
+    await presionarPorEtiqueta(view, 'Valorar con 5 de 5 estrellas');
+
+    await waitFor(() => expect(view.getByText('5 de 5 estrellas')).toBeTruthy());
+    expect(view.getByLabelText('Valorar con 5 de 5 estrellas').props.accessibilityState).toMatchObject({
+      selected: true,
+    });
+    expect(view.getByLabelText('Valorar con 2 de 5 estrellas').props.accessibilityState).toMatchObject({
+      selected: false,
+    });
+  });
+
+  test('permite quitar la valoración persistiendo null', async () => {
+    await database.actualizarLibro(1, { calificacion: 4 });
+    const view = await renderFicha();
+
+    await abrirEdicion(view);
+    await presionarPorEtiqueta(view, 'Quitar valoración');
+    await waitFor(() => expect(view.getByText('Sin valorar')).toBeTruthy());
+    await presionarTexto(view, 'GUARDAR CRÓNICA');
+
+    await waitFor(() => expect(Alert.alert).toHaveBeenCalledWith(
+      'Crónica guardada',
+      'Los cambios fueron guardados en el dispositivo.'
+    ));
+    expect((await database.obtenerLibroPorId(1)).calificacion).toBeNull();
+  });
+
+  test('revierte físicamente la portada si guardar desde la UI falla', async () => {
+    const view = await renderFicha();
+
+    await abrirEdicion(view);
+    await presionarTexto(view, 'GALERÍA');
     await waitFor(() => {
       expect(FileSystem.__list().some((uri) => uri.includes('/portadas-temporales/portada_temporal_'))).toBe(true);
     });
 
     SQLite.__failNextBookUpdate(new Error('fallo SQLite desde la UI'));
-    await fireEvent.press(screen.getByText('GUARDAR CRÓNICA'));
+    await presionarTexto(view, 'GUARDAR CRÓNICA');
 
     await waitFor(() => {
       expect(Alert.alert).toHaveBeenCalledWith('No se pudo guardar', 'fallo SQLite desde la UI');

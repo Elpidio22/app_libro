@@ -38,9 +38,52 @@ import BookReadingCenter from '../../components/BookReadingCenter';
 import { useKeyboardAwareScroll } from '../../hooks/useKeyboardAwareScroll';
 
 const ESTADOS = ['quiero leer', 'leyendo', 'terminado', 'abandonado'];
+const VALORACIONES = [1, 2, 3, 4, 5];
 
 function fechaLocalISO(fecha = new Date()) {
   return new Date(fecha.getTime() - fecha.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+}
+
+function normalizarCalificacion(valor) {
+  const numero = Number(valor);
+  return Number.isInteger(numero) && numero >= 1 && numero <= 5 ? numero : null;
+}
+
+function RatingStars({ value, editable = false, onChange }) {
+  const calificacion = normalizarCalificacion(value);
+  const texto = calificacion ? `${calificacion} de 5 estrellas` : 'Sin valorar';
+
+  return (
+    <View style={styles.ratingBlock} accessibilityLabel={`Valoración: ${texto}`}>
+      <View style={styles.ratingRow}>
+        {VALORACIONES.map((valor) => {
+          const seleccionada = Boolean(calificacion && valor <= calificacion);
+          const iconName = seleccionada ? 'star' : 'star-outline';
+          const iconColor = seleccionada ? Theme.colors.accentInteractive : Theme.colors.textTertiary;
+          if (!editable) {
+            return (
+              <View key={valor} style={styles.ratingStarStatic}>
+                <Ionicons name={iconName} size={24} color={iconColor} />
+              </View>
+            );
+          }
+          return (
+            <Pressable
+              key={valor}
+              onPress={() => onChange?.(valor)}
+              style={({ pressed }) => [styles.ratingStarButton, pressed && styles.ratingStarPressed]}
+              accessibilityRole="button"
+              accessibilityLabel={`Valorar con ${valor} de 5 estrellas`}
+              accessibilityState={{ selected: calificacion === valor }}
+            >
+              <Ionicons name={iconName} size={26} color={iconColor} />
+            </Pressable>
+          );
+        })}
+      </View>
+      <Text style={styles.ratingHelper}>{texto}</Text>
+    </View>
+  );
 }
 
 export default function LibroDetalleScreen() {
@@ -80,6 +123,7 @@ export default function LibroDetalleScreen() {
         ...encontrado,
         paginas_totales: encontrado.paginas_totales == null ? '' : String(encontrado.paginas_totales),
         pagina_actual: String(encontrado.pagina_actual ?? 0),
+        calificacion: normalizarCalificacion(encontrado.calificacion),
         notas: encontrado.notas || '',
       });
       libroPersistidoRef.current = encontrado;
@@ -211,6 +255,7 @@ export default function LibroDetalleScreen() {
         paginas_totales: paginasTotales,
         pagina_actual: paginaActual,
         estado: libro.estado,
+        calificacion: normalizarCalificacion(libro.calificacion),
         notas: libro.notas,
         portada_url: libro.portada_url || null,
         fecha_inicio_lectura: libro.fecha_inicio_lectura || null,
@@ -362,6 +407,10 @@ export default function LibroDetalleScreen() {
               <Text style={styles.museumTitle}>{libro.titulo}</Text>
               <Text style={styles.museumAuthor}>{libro.autor || 'Autor desconocido'}</Text>
             </View>
+            <PremiumCard style={styles.ratingCard}>
+              <Text style={styles.sectionTitle}>Valoración</Text>
+              <RatingStars value={libro.calificacion} />
+            </PremiumCard>
             <BookReadingCenter book={libro} onReload={cargarLibro} />
           </>
         ) : null}
@@ -390,6 +439,18 @@ export default function LibroDetalleScreen() {
           </View>
           <Text style={styles.label}>PÁGINA ACTUAL</Text>
           <TextInput value={libro.pagina_actual} onFocus={mantenerInputVisible} onChangeText={(value) => cambiarCampo('pagina_actual', value.replace(/\D/g, ''))} style={styles.input} keyboardType="number-pad" />
+          <Text style={styles.label}>VALORACIÓN</Text>
+          <RatingStars value={libro.calificacion} editable onChange={(value) => cambiarCampo('calificacion', value)} />
+          {normalizarCalificacion(libro.calificacion) ? (
+            <Pressable
+              onPress={() => cambiarCampo('calificacion', null)}
+              style={({ pressed }) => [styles.clearRatingButton, pressed && styles.ratingStarPressed]}
+              accessibilityRole="button"
+              accessibilityLabel="Quitar valoración"
+            >
+              <Text style={styles.clearRatingText}>QUITAR VALORACIÓN</Text>
+            </Pressable>
+          ) : null}
           <Text style={styles.label}>FECHA DE INICIO (AAAA-MM-DD)</Text>
           <TextInput value={libro.fecha_inicio_lectura || ''} onFocus={mantenerInputVisible} onChangeText={(value) => cambiarCampo('fecha_inicio_lectura', value)} style={styles.input} placeholder="No registrada" placeholderTextColor={Theme.colors.textTertiary} />
           <Text style={styles.label}>FECHA DE FINALIZACIÓN (AAAA-MM-DD)</Text>
@@ -483,10 +544,19 @@ const styles = StyleSheet.create({
   coverButton: { flex: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: Theme.spacing.sm, paddingHorizontal: Theme.spacing.md, backgroundColor: Theme.colors.surface, borderWidth: 1, borderColor: Theme.colors.strokeStrong, borderRadius: Theme.radii.md },
   coverButtonText: { color: Theme.colors.textSecondary, fontFamily: Theme.typography.families.interfaceMedium, ...Theme.typography.label },
   card: { width: '100%', padding: Theme.spacing.lg, marginBottom: Theme.spacing.lg },
+  ratingCard: { width: '100%', padding: Theme.spacing.lg, marginBottom: Theme.spacing.lg, alignItems: 'center' },
   sectionTitle: { color: Theme.colors.textPrimary, fontFamily: Theme.typography.families.editorialBold, ...Theme.typography.section, marginBottom: Theme.spacing.md },
   label: { color: Theme.colors.textSecondary, fontFamily: Theme.typography.families.interfaceMedium, ...Theme.typography.label, marginTop: Theme.spacing.md, marginBottom: Theme.spacing.sm },
   input: { minHeight: 48, paddingHorizontal: Theme.spacing.md, color: Theme.colors.textPrimary, fontFamily: Theme.typography.families.interface, ...Theme.typography.body, backgroundColor: Theme.colors.surface, borderWidth: 1, borderColor: Theme.colors.strokeStrong, borderRadius: Theme.radii.md },
   notes: { minHeight: 130, paddingTop: Theme.spacing.md },
+  ratingBlock: { width: '100%', alignItems: 'center' },
+  ratingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap', gap: Theme.spacing.xs },
+  ratingStarStatic: { width: 34, minHeight: 34, alignItems: 'center', justifyContent: 'center' },
+  ratingStarButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: Theme.colors.transparent, borderRadius: Theme.radii.pill },
+  ratingStarPressed: { backgroundColor: Theme.colors.surfacePressed, borderColor: Theme.colors.accentStroke },
+  ratingHelper: { marginTop: Theme.spacing.sm, color: Theme.colors.textSecondary, fontFamily: Theme.typography.families.interface, ...Theme.typography.secondary, textAlign: 'center' },
+  clearRatingButton: { alignSelf: 'center', minHeight: 44, justifyContent: 'center', marginTop: Theme.spacing.sm, paddingHorizontal: Theme.spacing.md, borderRadius: Theme.radii.pill },
+  clearRatingText: { color: Theme.colors.textTertiary, fontFamily: Theme.typography.families.interfaceSemiBold, ...Theme.typography.label },
   tagHelp: { marginBottom: Theme.spacing.md, color: Theme.colors.textSecondary, fontFamily: Theme.typography.families.interface, ...Theme.typography.secondary },
   tags: { flexDirection: 'row', flexWrap: 'wrap', gap: Theme.spacing.sm },
   tagChip: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: Theme.spacing.xs, paddingHorizontal: Theme.spacing.md, borderWidth: 1, borderColor: Theme.colors.stroke, borderRadius: Theme.radii.pill, backgroundColor: Theme.colors.surface },
