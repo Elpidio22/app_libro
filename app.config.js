@@ -15,6 +15,7 @@ module.exports = ({ config: baseConfig }) => {
       name: 'Mi Biblioteca Prueba',
       scheme: 'mi-biblioteca-preview',
       package: 'com.elpidioluna.mibiblioteca.preview',
+      versionCode: 2,
     },
     scannertest: {
       name: 'Mi Biblioteca Scanner Test',
@@ -31,6 +32,7 @@ module.exports = ({ config: baseConfig }) => {
     android: {
       ...baseConfig.android,
       package: selected.package,
+      ...(selected.versionCode ? { versionCode: selected.versionCode } : {}),
     },
     extra: {
       ...baseConfig.extra,

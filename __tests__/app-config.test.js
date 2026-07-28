@@ -15,39 +15,53 @@ function configFor(variant) {
 
 describe('variantes de la aplicación', () => {
   test('producción conserva identidad y package', () => {
-    expect(configFor('production')).toMatchObject({
+    const config = configFor('production');
+
+    expect(config).toMatchObject({
       name: 'Mi Biblioteca',
       scheme: 'applibro',
       android: { package: 'com.elpidioluna.mibiblioteca' },
       extra: { appVariant: 'production' },
     });
+    expect(config.android.versionCode).toBeUndefined();
   });
 
   test('development conserva su identidad independiente', () => {
-    expect(configFor('development')).toMatchObject({
+    const config = configFor('development');
+
+    expect(config).toMatchObject({
       name: 'Mi Biblioteca Dev',
       scheme: 'mibiblioteca-dev',
       android: { package: 'com.elpidioluna.mibiblioteca.dev' },
       extra: { appVariant: 'development' },
     });
+    expect(config.android.versionCode).toBeUndefined();
   });
 
-  test('preview tiene package, scheme y nombre exclusivos', () => {
-    expect(configFor('preview')).toMatchObject({
+  test('preview tiene package, scheme, nombre exclusivos y versionCode 2', () => {
+    const config = configFor('preview');
+
+    expect(config).toMatchObject({
       name: 'Mi Biblioteca Prueba',
       scheme: 'mi-biblioteca-preview',
-      android: { package: 'com.elpidioluna.mibiblioteca.preview' },
+      android: {
+        package: 'com.elpidioluna.mibiblioteca.preview',
+        versionCode: 2,
+      },
       extra: { appVariant: 'preview' },
     });
   });
 
   test('scanner test tiene package, scheme y nombre exclusivos', () => {
-    expect(configFor('scannertest')).toMatchObject({
+    const config = configFor('scannertest');
+
+    expect(config).toMatchObject({
       name: 'Mi Biblioteca Scanner Test',
       scheme: 'mi-biblioteca-scannertest',
       android: { package: 'com.elpidioluna.mibiblioteca.scannertest' },
       extra: { appVariant: 'scannertest' },
     });
+    expect(config.android.versionCode).toBeUndefined();
   });
 
   test('las cuatro variantes no colisionan en package ni scheme', () => {
