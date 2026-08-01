@@ -41,6 +41,18 @@ function duration(seconds) {
   return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60 ? `${minutes % 60} min` : ''}`.trim();
 }
 
+function timerDuration(seconds) {
+  if (seconds == null) return '00:00';
+  const safeSeconds = Math.max(0, Math.floor(Number(seconds) || 0));
+  const hours = Math.floor(safeSeconds / 3600);
+  const minutes = Math.floor((safeSeconds % 3600) / 60);
+  const rest = safeSeconds % 60;
+  if (hours > 0) {
+    return `${hours}:${String(minutes).padStart(2, '0')}:${String(rest).padStart(2, '0')}`;
+  }
+  return `${String(minutes).padStart(2, '0')}:${String(rest).padStart(2, '0')}`;
+}
+
 function dateLabel(value) {
   if (!value) return 'No registrada';
   return new Intl.DateTimeFormat('es-AR', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
@@ -217,16 +229,39 @@ export default function BookReadingCenter({ book, onReload }) {
     return validateDurationSeconds(Number(raw) * 60);
   }
 
-  function stopActiveSession() {
+  function pauseActiveSession() {
+    locked(async () => {
+      const paused = await pausarSesionLectura(book.uuid);
+      setActive(paused);
+      setElapsed(elapsedSessionSeconds(paused));
+    }, { reloadParent: false });
+  }
+
+  function resumeActiveSession() {
+    locked(async () => {
+      const resumed = await reanudarSesionLectura(book.uuid);
+      if (resumed) {
+        setActive(resumed);
+        setElapsed(elapsedSessionSeconds(resumed));
+      }
+    }, { reloadParent: false });
+  }
+
+  function openStopActiveSession() {
     locked(async () => {
       const seconds = elapsedSessionSeconds(active);
       if (isLongSessionDuration(seconds)) {
         openCloseSession(seconds);
         return;
       }
+      if (active?.pausada_en) {
+        openCloseSession(active.duracion_acumulada_segundos);
+        return;
+      }
       const paused = await pausarSesionLectura(book.uuid);
       setActive(paused);
-      openCloseSession(paused.duracion_segundos);
+      setElapsed(elapsedSessionSeconds(paused));
+      openCloseSession(paused.duracion_acumulada_segundos);
     }, { reloadParent: false });
   }
 
@@ -379,19 +414,74 @@ export default function BookReadingCenter({ book, onReload }) {
 
           <PremiumCard>
             <Text style={styles.sectionTitle}>{active ? 'Sesión recuperada' : 'Sesión de lectura'}</Text>
-            {active ? <Text style={styles.timer}>{duration(elapsed)}</Text> : <Text style={styles.secondary}>El cronómetro se reconstruye desde SQLite aunque Android cierre la app.</Text>}
+            {active ? (
+              <>
+                <Text style={styles.timer} accessibilityLabel={`Tiempo de lectura ${timerDuration(elapsed)}`}>
+                  {timerDuration(elapsed)}
+                </Text>
+                {active.pausada_en ? <Text style={styles.pausedLabel}>SESIÓN PAUSADA</Text> : null}
+              </>
+            ) : <Text style={styles.secondary}>El cronómetro se reconstruye desde SQLite aunque Android cierre la app.</Text>}
             <View style={styles.actions}>
               {!active ? (
-                <Pressable disabled={busy} onPress={() => locked(() => iniciarSesionLectura(book.uuid, Number(book.pagina_actual)))} style={styles.primaryButton}><Text style={styles.primaryButtonText}>INICIAR SESIÓN</Text></Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Iniciar sesión de lectura"
+                  accessibilityState={{ disabled: busy }}
+                  disabled={busy}
+                  onPress={() => locked(() => iniciarSesionLectura(book.uuid, Number(book.pagina_actual)))}
+                  style={[styles.primaryButton, busy && styles.disabledButton]}
+                >
+                  <Text style={styles.primaryButtonText}>INICIAR SESIÓN</Text>
+                </Pressable>
               ) : active.pausada_en ? (
                 <>
-                  <Pressable disabled={busy} onPress={() => openCloseSession(active.duracion_acumulada_segundos)} style={styles.primaryButton}><Text style={styles.primaryButtonText}>CERRAR SESION</Text></Pressable>
-                  <Pressable disabled={busy} onPress={() => locked(() => reanudarSesionLectura(book.uuid))} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>SEGUIR LEYENDO</Text></Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Reanudar sesión de lectura pausada"
+                    accessibilityState={{ disabled: busy }}
+                    disabled={busy}
+                    onPress={resumeActiveSession}
+                    style={[styles.primaryButton, busy && styles.disabledButton]}
+                  >
+                    <Text style={styles.primaryButtonText}>REANUDAR</Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Detener sesión de lectura pausada"
+                    accessibilityState={{ disabled: busy }}
+                    disabled={busy}
+                    onPress={openStopActiveSession}
+                    style={[styles.secondaryButton, busy && styles.disabledButton]}
+                  >
+                    <Text style={styles.secondaryButtonText}>DETENER SESIÓN</Text>
+                  </Pressable>
                 </>
               ) : (
-                <Pressable disabled={busy} onPress={stopActiveSession} style={styles.primaryButton}><Text style={styles.primaryButtonText}>DETENER SESION</Text></Pressable>
+                <>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Pausar sesión de lectura"
+                    accessibilityState={{ disabled: busy }}
+                    disabled={busy}
+                    onPress={pauseActiveSession}
+                    style={[styles.primaryButton, busy && styles.disabledButton]}
+                  >
+                    <Text style={styles.primaryButtonText}>PAUSAR</Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Detener sesión de lectura"
+                    accessibilityState={{ disabled: busy }}
+                    disabled={busy}
+                    onPress={openStopActiveSession}
+                    style={[styles.secondaryButton, busy && styles.disabledButton]}
+                  >
+                    <Text style={styles.secondaryButtonText}>DETENER SESIÓN</Text>
+                  </Pressable>
+                </>
               )}
-              <Pressable onPress={openManual} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>AGREGAR SESIÓN MANUAL</Text></Pressable>
+              <Pressable accessibilityRole="button" accessibilityLabel="Agregar sesión manual" onPress={openManual} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>AGREGAR SESIÓN MANUAL</Text></Pressable>
             </View>
           </PremiumCard>
         </View>
@@ -418,7 +508,7 @@ export default function BookReadingCenter({ book, onReload }) {
       {tab === 'Ficha' ? <PremiumCard><Text style={styles.sectionTitle}>Ficha técnica</Text><Text style={styles.rowText}>ISBN: {book.isbn || 'No registrado'}</Text><Text style={styles.rowText}>Autor: {book.autor || 'No registrado'}</Text><Text style={styles.rowText}>Páginas: {book.paginas_totales || 'No registradas'}</Text><Text style={styles.rowText}>Agregado: {dateLabel(String(book.fecha_agregado || '').slice(0, 10))}</Text><Text style={styles.rowText}>Estado: {book.estado}</Text></PremiumCard> : null}
 
       <Modal visible={closeVisible} transparent animationType="slide" onRequestClose={() => setCloseVisible(false)}>
-        <View style={styles.overlay}><ScrollView style={styles.sheet}><Text style={styles.modalTitle}>Cerrar sesión</Text><Text style={styles.primary}>{book.titulo}</Text><Text style={styles.timer}>{duration(elapsed)}</Text><Text style={styles.secondary}>Página inicial: {active?.pagina_inicio}</Text>
+        <View style={styles.overlay}><ScrollView style={styles.sheet}><Text style={styles.modalTitle}>Cerrar sesión</Text><Text style={styles.primary}>{book.titulo}</Text><Text style={styles.timer}>{timerDuration(elapsed)}</Text><Text style={styles.secondary}>Página inicial: {active?.pagina_inicio}</Text>
           {isLongSessionDuration(elapsed) ? (
             <View style={styles.warningBox}>
               <Text style={styles.warningText}>{LONG_ACTIVE_SESSION_MESSAGE}</Text>
@@ -488,11 +578,13 @@ const styles = StyleSheet.create({
   metricLabel: { marginTop: 2, color: Theme.colors.textSecondary, fontFamily: Theme.typography.families.interface, fontSize: 10 },
   rowText: { marginTop: Theme.spacing.sm, color: Theme.colors.textSecondary, fontFamily: Theme.typography.families.interface, ...Theme.typography.body },
   timer: { marginVertical: Theme.spacing.md, color: Theme.colors.accentBright, fontFamily: Theme.typography.families.interfaceSemiBold, fontSize: 28 },
+  pausedLabel: { color: Theme.colors.warning, fontFamily: Theme.typography.families.interfaceSemiBold, ...Theme.typography.caption },
   actions: { gap: Theme.spacing.sm, marginTop: Theme.spacing.lg },
   primaryButton: { minHeight: 48, alignItems: 'center', justifyContent: 'center', marginTop: Theme.spacing.md, borderRadius: Theme.radii.md, backgroundColor: Theme.colors.accent },
   primaryButtonText: { color: Theme.colors.textPrimary, fontFamily: Theme.typography.families.interfaceSemiBold, ...Theme.typography.button },
   secondaryButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center', marginTop: Theme.spacing.sm, borderWidth: 1, borderColor: Theme.colors.strokeStrong, borderRadius: Theme.radii.md },
   secondaryButtonText: { color: Theme.colors.accentBright, fontFamily: Theme.typography.families.interfaceSemiBold, ...Theme.typography.button },
+  disabledButton: { opacity: 0.55 },
   inlineActions: { flexDirection: 'row', gap: Theme.spacing.xl, marginTop: Theme.spacing.md },
   link: { color: Theme.colors.accentBright, fontFamily: Theme.typography.families.interfaceSemiBold, ...Theme.typography.button },
   danger: { color: Theme.colors.danger },

@@ -66,6 +66,27 @@ function createSession(uuid, nota) {
   };
 }
 
+function createActiveSession({ paused = false } = {}) {
+  return {
+    id: 20,
+    uuid: 'active-session',
+    libro_uuid: 'book-a',
+    fecha: '2026-07-20',
+    hora_inicio: '2026-07-20T10:00:00.000Z',
+    hora_fin: null,
+    paginas_leidas: 0,
+    pagina_inicio: 20,
+    pagina_fin: null,
+    duracion_segundos: paused ? 300 : null,
+    duracion_acumulada_segundos: paused ? 300 : 0,
+    ultimo_inicio: paused ? '2026-07-20T10:00:00.000Z' : '2026-07-20T10:05:00.000Z',
+    pausada_en: paused ? '2026-07-20T10:05:00.000Z' : null,
+    estado: 'activa',
+    origen: 'cronometro',
+    nota: '',
+  };
+}
+
 function enqueueLoad({ history = [], active = null } = {}) {
   const historyDeferred = deferred();
   const activeDeferred = deferred();
@@ -205,5 +226,81 @@ describe('BookReadingCenter lifecycle guards', () => {
 
     expect(mockDatabase.iniciarSesionLectura).toHaveBeenCalledWith('book-a', 20);
     expect(screen.getByText('Recarga tras acción')).toBeTruthy();
+  });
+
+  test('muestra controles separados para pausar y detener una sesión activa', async () => {
+    const initialLoad = enqueueLoad({ active: createActiveSession() });
+    const screen = await render(<BookReadingCenter book={createBook('book-a')} />);
+    await initialLoad.resolve();
+
+    expect(screen.getByLabelText('Pausar sesión de lectura')).toBeTruthy();
+    expect(screen.getByLabelText('Detener sesión de lectura')).toBeTruthy();
+    expect(screen.queryByText('CERRAR SESION')).toBeNull();
+  });
+
+  test('pausar solo congela el cronómetro y no abre cierre ni guarda', async () => {
+    const paused = createActiveSession({ paused: true });
+    mockDatabase.pausarSesionLectura.mockResolvedValueOnce(paused);
+    const initialLoad = enqueueLoad({ active: createActiveSession() });
+    const screen = await render(<BookReadingCenter book={createBook('book-a')} />);
+    await initialLoad.resolve();
+    const actionReload = enqueueLoad({ active: paused });
+
+    await act(async () => {
+      fireEvent.press(screen.getByLabelText('Pausar sesión de lectura'));
+      await Promise.resolve();
+    });
+    await actionReload.resolve();
+
+    expect(mockDatabase.pausarSesionLectura).toHaveBeenCalledWith('book-a');
+    expect(mockDatabase.guardarSesionActiva).not.toHaveBeenCalled();
+    expect(screen.queryByText('Cerrar sesión')).toBeNull();
+    expect(screen.getByText('SESIÓN PAUSADA')).toBeTruthy();
+  });
+
+  test('una sesión pausada muestra reanudar y detener sin crear otra sesión', async () => {
+    const resumed = createActiveSession();
+    mockDatabase.reanudarSesionLectura.mockResolvedValueOnce(resumed);
+    const initialLoad = enqueueLoad({ active: createActiveSession({ paused: true }) });
+    const screen = await render(<BookReadingCenter book={createBook('book-a')} />);
+    await initialLoad.resolve();
+
+    expect(screen.getByText('SESIÓN PAUSADA')).toBeTruthy();
+    expect(screen.getByLabelText('Reanudar sesión de lectura pausada')).toBeTruthy();
+    expect(screen.getByLabelText('Detener sesión de lectura pausada')).toBeTruthy();
+
+    const actionReload = enqueueLoad({ active: resumed });
+    await act(async () => {
+      fireEvent.press(screen.getByLabelText('Reanudar sesión de lectura pausada'));
+      await Promise.resolve();
+    });
+    await actionReload.resolve();
+
+    expect(mockDatabase.reanudarSesionLectura).toHaveBeenCalledWith('book-a');
+    expect(mockDatabase.iniciarSesionLectura).not.toHaveBeenCalled();
+  });
+
+  test('doble toque en pausar dispara una sola operación transaccional', async () => {
+    const paused = createActiveSession({ paused: true });
+    const pauseOperation = deferred();
+    mockDatabase.pausarSesionLectura.mockImplementationOnce(() => pauseOperation.promise);
+    const initialLoad = enqueueLoad({ active: createActiveSession() });
+    const screen = await render(<BookReadingCenter book={createBook('book-a')} />);
+    await initialLoad.resolve();
+    const actionReload = enqueueLoad({ active: paused });
+
+    await act(async () => {
+      fireEvent.press(screen.getByLabelText('Pausar sesión de lectura'));
+      fireEvent.press(screen.getByLabelText('Pausar sesión de lectura'));
+      await Promise.resolve();
+    });
+
+    expect(mockDatabase.pausarSesionLectura).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      pauseOperation.resolve(paused);
+      await Promise.resolve();
+    });
+    await actionReload.resolve();
   });
 });

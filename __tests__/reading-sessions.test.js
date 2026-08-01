@@ -146,6 +146,104 @@ describe('sesiones de lectura integradas con SQLite', () => {
     expect(resumed.duracion_acumulada_segundos).toBe(1800);
   });
 
+  test('pausar y cerrar excluye el tiempo de descanso', async () => {
+    const { database, book, id } = await setupBook({ pagina_actual: 100 });
+    const original = await database.iniciarSesionLectura(book.uuid, 100);
+    jest.setSystemTime(new Date('2026-07-23T10:10:00Z'));
+    const paused = await database.pausarSesionLectura(book.uuid);
+    jest.setSystemTime(new Date('2026-07-23T10:40:00Z'));
+
+    expect(elapsedSessionSeconds(paused)).toBe(600);
+
+    const completed = await database.guardarSesionActiva(book.uuid, 110);
+    const rows = await database.obtenerSesionesDeLibro(book.uuid);
+
+    expect(rows).toHaveLength(1);
+    expect(completed).toMatchObject({
+      id: original.id,
+      uuid: original.uuid,
+      estado: 'completada',
+      paginas_leidas: 10,
+      duracion_segundos: 600,
+      duracion_acumulada_segundos: 600,
+    });
+    await expect(database.obtenerLibroPorId(id)).resolves.toMatchObject({ pagina_actual: 110 });
+  });
+
+  test('varias pausas y reanudaciones acumulan solo tramos activos', async () => {
+    const { database, book } = await setupBook({ pagina_actual: 100 });
+    const original = await database.iniciarSesionLectura(book.uuid, 100);
+    jest.setSystemTime(new Date('2026-07-23T10:10:00Z'));
+    await database.pausarSesionLectura(book.uuid);
+    jest.setSystemTime(new Date('2026-07-23T10:30:00Z'));
+    const resumed = await database.reanudarSesionLectura(book.uuid);
+    jest.setSystemTime(new Date('2026-07-23T10:45:00Z'));
+    const pausedAgain = await database.pausarSesionLectura(book.uuid);
+    jest.setSystemTime(new Date('2026-07-23T11:30:00Z'));
+
+    expect(resumed.id).toBe(original.id);
+    expect(pausedAgain).toMatchObject({
+      id: original.id,
+      uuid: original.uuid,
+      duracion_acumulada_segundos: 1500,
+      duracion_segundos: 1500,
+    });
+    expect(elapsedSessionSeconds(pausedAgain)).toBe(1500);
+
+    await database.reanudarSesionLectura(book.uuid);
+    jest.setSystemTime(new Date('2026-07-23T11:35:00Z'));
+    const completed = await database.guardarSesionActiva(book.uuid, 112);
+
+    expect(completed).toMatchObject({
+      id: original.id,
+      uuid: original.uuid,
+      duracion_segundos: 1800,
+      paginas_leidas: 12,
+    });
+    expect(await database.obtenerSesionesDeLibro(book.uuid)).toHaveLength(1);
+  });
+
+  test('doble pausa sobre una sesión ya pausada es idempotente y no crea filas', async () => {
+    const { database, book } = await setupBook({ pagina_actual: 100 });
+    const original = await database.iniciarSesionLectura(book.uuid, 100);
+    jest.setSystemTime(new Date('2026-07-23T10:05:00Z'));
+    const firstPause = await database.pausarSesionLectura(book.uuid);
+    jest.setSystemTime(new Date('2026-07-23T10:20:00Z'));
+    const secondPause = await database.pausarSesionLectura(book.uuid);
+
+    expect(secondPause).toMatchObject({
+      id: original.id,
+      uuid: original.uuid,
+      duracion_acumulada_segundos: firstPause.duracion_acumulada_segundos,
+      pausada_en: firstPause.pausada_en,
+    });
+    expect(await database.obtenerSesionesDeLibro(book.uuid)).toHaveLength(1);
+  });
+
+  test('reanudar una sesión recuperada conserva uuid y no altera progreso', async () => {
+    const { database, book, id } = await setupBook({ pagina_actual: 100 });
+    const original = await database.iniciarSesionLectura(book.uuid, 100);
+    jest.setSystemTime(new Date('2026-07-23T10:20:00Z'));
+    await database.pausarSesionLectura(book.uuid);
+    const recovered = await database.obtenerSesionActiva(book.uuid);
+    const beforeBook = await database.obtenerLibroPorId(id);
+    jest.setSystemTime(new Date('2026-07-23T11:00:00Z'));
+
+    const resumed = await database.reanudarSesionLectura(book.uuid);
+
+    expect(recovered).toMatchObject({ id: original.id, uuid: original.uuid, pausada_en: expect.any(String) });
+    expect(resumed).toMatchObject({
+      id: original.id,
+      uuid: original.uuid,
+      duracion_acumulada_segundos: 1200,
+      pausada_en: null,
+    });
+    await expect(database.obtenerLibroPorId(id)).resolves.toMatchObject({
+      pagina_actual: beforeBook.pagina_actual,
+      estado: beforeBook.estado,
+    });
+  });
+
   test('recupera la sesión activa desde SQLite tras recargar módulos', async () => {
     const { database, book } = await setupBook();
     const created = await database.iniciarSesionLectura(book.uuid, 100);
