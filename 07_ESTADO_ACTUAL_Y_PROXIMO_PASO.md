@@ -1,26 +1,47 @@
-# Estado actual y proximo paso
+# Estado actual y próximo paso
 
-WP-00 esta completado.
+## Estado actual
 
-La rama preservada es `feature/reading-sessions-and-book-detail` y quedo publicada en `origin/feature/reading-sessions-and-book-detail`.
+WP-11 fue implementado y validado físicamente de forma parcial en Preview.
 
-Commits de preservacion:
+Rama:
 
-- `67ce80c feat: consolidar sesiones de lectura y centro del libro`
-- `6fff1ae docs: registrar baseline de WP-00`
+- `fix/wp-11-session-pause-resume`
 
-Validaciones preservadas:
+Commits relevantes:
 
-- Tests: 156 aprobados.
+- `1448b2f fix: permitir pausar y reanudar sesiones de lectura`
+- `4e3bdc2 docs: registrar resultado de WP-11`
+
+Validaciones automatizadas:
+
+- Tests: 16 suites y 271 tests aprobados.
 - Lint: aprobado.
 - `git diff --check`: aprobado.
-- Arbol final: limpio.
-- Rama: sincronizada con su upstream.
 
-Durante WP-00 no se corrigio ningun ID del backlog. Ningun `DATA-*` debe considerarse resuelto por este paquete.
+Validación física en Preview:
 
-Siguen abiertos los riesgos DATA, BUG, STAT y TECH registrados en la auditoria historica.
+- Preview fue actualizada en sitio con `adb install -r`.
+- Package: `com.elpidioluna.mibiblioteca.preview`.
+- SQLite, preferencias y portadas se conservaron.
+- El botón `PAUSAR` aparece durante una sesión activa.
+- Pausar congela el cronómetro.
+- Reanudar continúa la misma sesión.
+- Detener abre el flujo de cierre existente.
+- La sesión de prueba pudo descartarse sin guardar datos falsos.
+- Producción y Dev no fueron abiertas ni modificadas.
 
-Proximo paso recomendado: crear una rama especifica para WP-01, enfocada en integridad de datos.
+`BUG-005` queda validado físicamente de forma parcial. No debe marcarse como resuelto total hasta confirmar que cerrar y reabrir la app conserva la sesión pausada y el mismo tiempo.
 
-No actualizar Preview ni Produccion hasta superar pruebas de round-trip, rollback e integridad.
+## Próximo paso
+
+WP-12 — Acción principal y jerarquía visual del detalle del libro.
+
+Alcance preliminar:
+
+- revisar el botón fijo “Empezar lectura / Continuar leyendo”;
+- hacer que el texto coincida con la acción real;
+- evitar que tape contenido;
+- separar navegación por scroll de acciones de sesión;
+- integrar visualmente estados sin sesión, activa y pausada;
+- preservar la ficha premium y la lógica de WP-11.

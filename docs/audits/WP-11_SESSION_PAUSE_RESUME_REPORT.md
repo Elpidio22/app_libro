@@ -4,7 +4,19 @@ Fecha: 2026-08-01
 
 ## Estado
 
-Completado con validación automatizada.
+Completado con validación automatizada y validación física parcial en Preview.
+
+`BUG-005` no se marca como resuelto total todavía porque no fue confirmada explícitamente la prueba de cerrar y reabrir la aplicación conservando una sesión pausada con el mismo tiempo.
+
+## BUG-005
+
+Título:
+
+BUG-005 — La pausa y reanudación no estaban disponibles claramente durante una sesión activa.
+
+Estado final:
+
+Validado físicamente en Preview para pausa, reanudación, detención y descarte de sesión de prueba. Pendiente de cierre total hasta verificar recuperación tras cierre/reapertura de la app.
 
 ## Rama y base
 
@@ -13,7 +25,7 @@ Completado con validación automatizada.
 - Base histórica contenida como ancestro: `d348a87f0eb3ecebc5f700c403ff96fded8d1f9b`
 - Genealogía verificada con `git merge-base --is-ancestor`.
 
-La línea actual preserva:
+La línea preserva:
 
 - WP-01 a WP-10C.
 - FEATURE-002 — valoración visible de libros.
@@ -22,14 +34,14 @@ La línea actual preserva:
 
 ## Objetivo
 
-Resolver BUG-005 separando de forma visible y segura las acciones de sesión:
+Separar de forma visible y segura las acciones de sesión:
 
 - iniciar;
 - pausar;
 - reanudar;
 - detener/cerrar.
 
-No se rediseñó el botón fijo inferior de lectura. Esa revisión queda para el paquete siguiente.
+No se rediseñó el botón fijo inferior de lectura. Esa revisión queda para WP-12.
 
 ## Cambios funcionales
 
@@ -41,10 +53,10 @@ Cambios realizados:
 
 - Se agregó formato de cronómetro `HH:MM:SS` / `MM:SS` para la sesión activa o pausada.
 - La acción anterior `DETENER SESION` dejó de pausar y abrir cierre en una sola operación implícita.
-- Una sesión activa ahora muestra acciones separadas:
+- Una sesión activa muestra acciones separadas:
   - `PAUSAR`;
   - `DETENER SESIÓN`.
-- Una sesión pausada ahora muestra:
+- Una sesión pausada muestra:
   - `SESIÓN PAUSADA`;
   - `REANUDAR`;
   - `DETENER SESIÓN`.
@@ -75,25 +87,7 @@ La reanudación conserva:
 
 El cierre excluye el tiempo transcurrido durante la pausa.
 
-## Pruebas agregadas o reforzadas
-
-Archivos:
-
-- `__tests__/reading-sessions.test.js`
-- `__tests__/book-reading-center-lifecycle.test.js`
-
-Cobertura agregada:
-
-- Pausar y cerrar excluye tiempo de descanso.
-- Varias pausas y reanudaciones acumulan solo tramos activos.
-- Doble pausa sobre una sesión ya pausada es idempotente.
-- Reanudar una sesión recuperada conserva UUID y no altera progreso.
-- La UI muestra controles separados para pausar y detener.
-- Pausar no abre cierre ni guarda sesión.
-- Una sesión pausada muestra reanudar y detener sin crear otra sesión.
-- Doble toque en pausar dispara una sola operación transaccional.
-
-## Validación ejecutada
+## Validación automatizada
 
 Pruebas dirigidas:
 
@@ -116,13 +110,29 @@ Whitespace:
 
 - `git diff --check`
   - Resultado: aprobado.
-  - Observación: Git informó advertencias de conversión LF a CRLF propias del entorno Windows, sin errores de whitespace.
 
-## Validación física
+## Validación física en Preview
 
-No ejecutada dentro de WP-11.
+Variante actualizada:
 
-Motivo: el paquete no construye ni instala una variante nueva. Para evitar tocar datos reales de Dev sin un dataset sintético aislado, la validación física queda pendiente para un checkpoint controlado posterior.
+- Package: `com.elpidioluna.mibiblioteca.preview`
+- Instalación: actualización en sitio con `adb install -r`
+- Resultado: `Success`
+
+Evidencia incorporada:
+
+- Preview fue actualizada en sitio sin desinstalar.
+- SQLite, preferencias y portadas se conservaron.
+- Producción y Dev no fueron abiertas ni modificadas.
+- El botón `PAUSAR` aparece durante una sesión activa.
+- Pausar congela el cronómetro.
+- Reanudar continúa la misma sesión.
+- Detener abre el flujo de cierre existente.
+- La sesión de prueba pudo descartarse sin guardar datos falsos.
+
+Evidencia pendiente:
+
+- Cerrar y reabrir la aplicación conservando la sesión pausada y el mismo tiempo.
 
 ## Archivos modificados
 
@@ -141,7 +151,6 @@ No se modificó:
 - versionCode;
 - Producción;
 - Dev;
-- Preview;
 - Scanner Test;
 - scanner ISBN;
 - FEATURE-002;
@@ -150,9 +159,18 @@ No se modificó:
 ## Commits
 
 - Funcional: `1448b2f fix: permitir pausar y reanudar sesiones de lectura`
-- Documental: pendiente al momento de redactar este reporte.
+- Documental previo: `4e3bdc2 docs: registrar resultado de WP-11`
+- Cierre físico documental: pendiente al momento de redactar este reporte.
 
-## Riesgos pendientes
+## Próximo paso
 
-- Validación física en variante Dev con datos sintéticos.
-- Revisión del botón fijo inferior “Empezar lectura” / “Continuar leyendo” en el paquete siguiente.
+WP-12 — Acción principal y jerarquía visual del detalle del libro.
+
+Alcance preliminar:
+
+- revisar el botón fijo “Empezar lectura / Continuar leyendo”;
+- hacer que el texto coincida con la acción real;
+- evitar que tape contenido;
+- separar navegación por scroll de acciones de sesión;
+- integrar visualmente estados sin sesión, activa y pausada;
+- preservar la ficha premium y la lógica de WP-11.
