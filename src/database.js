@@ -34,6 +34,7 @@ import {
   validateDurationSeconds,
   validateReadingDates,
 } from './services/readingSessionService';
+import { recuperarUUIDSesionesDevelopment } from './services/developmentDatabaseRecovery';
 
 const DATABASE_NAME = 'biblioteca.db';
 const BACKUP_VERSION = 7;
@@ -609,6 +610,8 @@ export async function inicializarBaseDeDatos(options = {}) {
   }
 
   if (version < 8) {
+    const devRecovery = await recuperarUUIDSesionesDevelopment(migrationDb, options);
+    await ejecutarCheckpointMigracion(options, 'after-dev-session-uuid-recovery', { version, devRecovery });
     await validarDatosParaEsquemaV8(migrationDb);
     await reconstruirEsquemaV8(migrationDb);
     version = 8;

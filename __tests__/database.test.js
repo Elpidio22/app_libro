@@ -221,6 +221,32 @@ async function crearFixtureHistorico(db, version) {
   await db.execAsync(`PRAGMA user_version = ${version};`);
 }
 
+async function prepararFixtureV7ConSesionesInvalidas(db) {
+  await crearFixtureHistorico(db, 7);
+  await db.execAsync('DROP INDEX IF EXISTS idx_sesiones_uuid;');
+  await db.execAsync(`
+    INSERT INTO sesiones_lectura
+      (libro_uuid, fecha, hora_inicio, hora_fin, paginas_leidas, pagina_inicio,
+       pagina_fin, duracion_segundos, uuid, estado, origen, nota,
+       duracion_acumulada_segundos, ultimo_inicio, pausada_en, fecha_creacion,
+       fecha_actualizacion, editada)
+    VALUES
+      ('book-historico-0001', '2026-01-04', '2026-01-04T10:00:00.000Z', '2026-01-04T10:20:00.000Z', 4, 22, 26, 1200,
+       'ses-empty-target0001', 'completada', 'manual', 'nota-preservada-2', 1200, NULL, NULL, '2026-01-04T10:00:00.000Z', '2026-01-04T10:20:00.000Z', 1),
+      ('book-historico-0001', '2026-01-05', '2026-01-05T10:00:00.000Z', '2026-01-05T10:10:00.000Z', 2, 26, 28, 600,
+       'ses-duplicada-000001', 'completada', 'manual', 'nota-preservada-3', 600, NULL, NULL, '2026-01-05T10:00:00.000Z', '2026-01-05T10:10:00.000Z', 1),
+      ('book-historico-0001', '2026-01-06', '2026-01-06T10:00:00.000Z', '2026-01-06T10:12:00.000Z', 3, 28, 31, 720,
+       'ses-duplicada-000001', 'completada', 'cronometro', 'nota-preservada-4', 720, NULL, NULL, '2026-01-06T10:00:00.000Z', '2026-01-06T10:12:00.000Z', 0),
+      ('book-historico-0001', '2026-01-07', '2026-01-07T10:00:00.000Z', '2026-01-07T10:14:00.000Z', 5, 31, 36, 840,
+       'ses-duplicada-000001', 'completada', 'cronometro', 'nota-preservada-5', 840, NULL, NULL, '2026-01-07T10:00:00.000Z', '2026-01-07T10:14:00.000Z', 0),
+      ('book-historico-0001', '2026-01-08', '2026-01-08T10:00:00.000Z', '2026-01-08T10:16:00.000Z', 6, 36, 42, 960,
+       'ses-valida-intacta001', 'completada', 'manual', 'nota-preservada-6', 960, NULL, NULL, '2026-01-08T10:00:00.000Z', '2026-01-08T10:16:00.000Z', 1);
+    UPDATE sesiones_lectura SET uuid = NULL WHERE id = 1;
+    UPDATE sesiones_lectura SET uuid = '' WHERE id = 2;
+    PRAGMA user_version = 7;
+  `);
+}
+
 describe('integridad de database.js', () => {
   test('inicializa una base limpia hasta versión 8 y repetir no cambia el estado', async () => {
     const { database } = loadSubject();
@@ -545,6 +571,141 @@ describe('integridad de database.js', () => {
     await expect(snapshotSemantico(dbV7)).resolves.toEqual(antes);
     const version = await dbV7.getFirstAsync('PRAGMA user_version');
     expect(version.user_version).toBe(7);
+  });
+
+  test('Dev repara UUID nulos, vacios y duplicados de sesiones antes de v8 sin tocar otros campos', async () => {
+    jest.resetModules();
+    const sqlite = require('expo-sqlite');
+    sqlite.__reset();
+    const dbV7 = await sqlite.openDatabaseAsync('biblioteca.db');
+    await prepararFixtureV7ConSesionesInvalidas(dbV7);
+    const antes = await dbV7.getAllAsync(`
+      SELECT id, libro_uuid, fecha, hora_inicio, hora_fin, paginas_leidas, pagina_inicio,
+             pagina_fin, duracion_segundos, estado, origen, nota, duracion_acumulada_segundos,
+             ultimo_inicio, pausada_en, fecha_creacion, fecha_actualizacion, editada
+      FROM sesiones_lectura ORDER BY id
+    `);
+    const generated = [
+      'ses-dev-recovered-0001',
+      'ses-dev-recovered-0002',
+      'ses-dev-recovered-0003',
+      'ses-dev-recovered-0004',
+    ];
+    const database = require('../src/database');
+
+    await database.inicializarBaseDeDatos({
+      appVariant: 'development',
+      createSessionUUID: () => generated.shift(),
+    });
+
+    const version = await dbV7.getFirstAsync('PRAGMA user_version');
+    const sesiones = await dbV7.getAllAsync('SELECT * FROM sesiones_lectura ORDER BY id');
+    const camposSinUUID = sesiones.map((sesion) => ({
+      id: sesion.id,
+      libro_uuid: sesion.libro_uuid,
+      fecha: sesion.fecha,
+      hora_inicio: sesion.hora_inicio,
+      hora_fin: sesion.hora_fin,
+      paginas_leidas: sesion.paginas_leidas,
+      pagina_inicio: sesion.pagina_inicio,
+      pagina_fin: sesion.pagina_fin,
+      duracion_segundos: sesion.duracion_segundos,
+      estado: sesion.estado,
+      origen: sesion.origen,
+      nota: sesion.nota,
+      duracion_acumulada_segundos: sesion.duracion_acumulada_segundos,
+      ultimo_inicio: sesion.ultimo_inicio,
+      pausada_en: sesion.pausada_en,
+      fecha_creacion: sesion.fecha_creacion,
+      fecha_actualizacion: sesion.fecha_actualizacion,
+      editada: sesion.editada,
+    }));
+
+    expect(version.user_version).toBe(8);
+    expect(camposSinUUID).toEqual(antes);
+    expect(sesiones.map((sesion) => sesion.uuid)).toEqual([
+      'ses-dev-recovered-0001',
+      'ses-dev-recovered-0002',
+      'ses-duplicada-000001',
+      'ses-dev-recovered-0003',
+      'ses-dev-recovered-0004',
+      'ses-valida-intacta001',
+    ]);
+    expect(new Set(sesiones.map((sesion) => sesion.uuid)).size).toBe(sesiones.length);
+    await expectIntegridad(dbV7);
+
+    const snapshot = await snapshotSemantico(dbV7);
+    await database.inicializarBaseDeDatos({ appVariant: 'development' });
+    await expect(snapshotSemantico(dbV7)).resolves.toEqual(snapshot);
+  });
+
+  test.each(['production', 'preview', 'scannertest'])(
+    '%s no repara UUID invalidos de sesiones y conserva el bloqueo seguro',
+    async (appVariant) => {
+      jest.resetModules();
+      const sqlite = require('expo-sqlite');
+      sqlite.__reset();
+      const dbV7 = await sqlite.openDatabaseAsync('biblioteca.db');
+      await prepararFixtureV7ConSesionesInvalidas(dbV7);
+      const antes = await snapshotSemantico(dbV7);
+      const database = require('../src/database');
+
+      await expect(database.inicializarBaseDeDatos({ appVariant })).rejects.toThrow(/sesiones.*identificadores/i);
+
+      await expect(snapshotSemantico(dbV7)).resolves.toEqual(antes);
+      const version = await dbV7.getFirstAsync('PRAGMA user_version');
+      expect(version.user_version).toBe(7);
+    }
+  );
+
+  test('Dev hace rollback completo si falla despues de reparar UUID de sesiones', async () => {
+    jest.resetModules();
+    const sqlite = require('expo-sqlite');
+    sqlite.__reset();
+    const dbV7 = await sqlite.openDatabaseAsync('biblioteca.db');
+    await prepararFixtureV7ConSesionesInvalidas(dbV7);
+    const antes = await snapshotSemantico(dbV7);
+    const database = require('../src/database');
+    let recoverySequence = 0;
+
+    await expect(database.inicializarBaseDeDatos({
+      appVariant: 'development',
+      createSessionUUID: () => {
+        recoverySequence += 1;
+        return `ses-dev-rollback-000${recoverySequence}`;
+      },
+      onMigrationCheckpoint: async (name) => {
+        if (name === 'after-dev-session-uuid-recovery') throw new Error('fallo tras recovery dev');
+      },
+    })).rejects.toThrow(/fallo tras recovery dev/i);
+
+    await expect(snapshotSemantico(dbV7)).resolves.toEqual(antes);
+    const version = await dbV7.getFirstAsync('PRAGMA user_version');
+    expect(version.user_version).toBe(7);
+  });
+
+  test('Dev conserva el bloqueo ante sesiones huerfanas o estados invalidos', async () => {
+    for (const caso of ['huerfana', 'estado']) {
+      jest.resetModules();
+      const sqlite = require('expo-sqlite');
+      sqlite.__reset();
+      const dbV7 = await sqlite.openDatabaseAsync('biblioteca.db');
+      await crearFixtureHistorico(dbV7, 7);
+      if (caso === 'huerfana') {
+        await dbV7.runAsync("UPDATE sesiones_lectura SET libro_uuid = 'book-inexistente-0001' WHERE id = 1");
+      } else {
+        await dbV7.runAsync("UPDATE sesiones_lectura SET estado = 'cerrada' WHERE id = 1");
+      }
+      const antes = await snapshotSemantico(dbV7);
+      const database = require('../src/database');
+
+      await expect(database.inicializarBaseDeDatos({ appVariant: 'development' })).rejects.toThrow(
+        caso === 'huerfana' ? /sesiones.*hu/i : /sesiones.*estados/i
+      );
+      await expect(snapshotSemantico(dbV7)).resolves.toEqual(antes);
+      const version = await dbV7.getFirstAsync('PRAGMA user_version');
+      expect(version.user_version).toBe(7);
+    }
   });
 
   test('registra una sesión, calcula páginas y expone métricas mensuales reales', async () => {
