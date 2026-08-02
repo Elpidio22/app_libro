@@ -2,49 +2,48 @@
 
 ## Estado actual
 
-WP-11 fue implementado y validado físicamente de forma completa en Preview.
+WP-12 fue implementado con validación automatizada. La validación física queda pendiente.
 
 Rama:
 
-- `fix/wp-11-session-pause-resume`
+- `fix/wp-12-book-detail-primary-action`
 
 Commits relevantes:
 
 - `1448b2f fix: permitir pausar y reanudar sesiones de lectura`
 - `4e3bdc2 docs: registrar resultado de WP-11`
 - `2004e4b docs: cerrar validación física de WP-11`
+- `3ca2533 fix: alinear acción principal del detalle con las sesiones`
 
 Validaciones automatizadas:
 
-- Tests: 16 suites y 271 tests aprobados.
+- Tests dirigidos: 2 suites y 30 tests aprobados.
+- Suite completa: 16 suites y 275 tests aprobados.
 - Lint: aprobado.
 - `git diff --check`: aprobado.
 
-Validación física en Preview:
+Resultado funcional de WP-12:
 
-- Preview fue actualizada en sitio con `adb install -r`.
-- Package: `com.elpidioluna.mibiblioteca.preview`.
-- SQLite, preferencias y portadas se conservaron.
-- El botón `PAUSAR` aparece durante una sesión activa.
-- Pausar congela el cronómetro.
-- Cerrar y reabrir la app conserva la sesión pausada y el mismo tiempo.
-- Reanudar continúa la misma sesión.
-- Detener abre el flujo de cierre existente.
-- La sesión de prueba pudo descartarse sin guardar datos falsos.
-- El libro sintético utilizado para la prueba fue eliminado por UI segura.
-- Producción y Dev no fueron abiertas ni modificadas.
+- La barra fija inferior antigua fue eliminada.
+- `Iniciar sesión de lectura` ejecuta el flujo real del Centro de lectura.
+- `Ver centro de lectura` queda como navegación secundaria.
+- Con sesión activa o pausada aparece un controlador compacto inferior.
+- Se preservan la ficha premium, FEATURE-002 y la lógica de WP-11.
 
-`BUG-005` queda resuelto en WP-11.
+IDs:
+
+- `BUG-005` sigue resuelto en WP-11.
+- `UX-003` implementado en WP-12; pendiente de validación física.
+- `UI-005` implementado en WP-12; pendiente de validación física.
 
 ## Próximo paso
 
-WP-12 — Acción principal y jerarquía visual del detalle del libro.
+WP-12A — Compilación e instalación de Dev para validación funcional y visual en dispositivo.
 
 Alcance preliminar:
 
-- revisar el botón fijo “Empezar lectura / Continuar leyendo”;
-- hacer que el texto coincida con la acción real;
-- evitar que tape contenido;
-- separar navegación por scroll de acciones de sesión;
-- integrar visualmente estados sin sesión, activa y pausada;
-- preservar la ficha premium y la lógica de WP-11.
+- construir e instalar la variante de validación que corresponda;
+- confirmar visualmente la nueva jerarquía del detalle;
+- probar inicio, pausa, reanudación y detención desde el nuevo controlador;
+- confirmar que la valoración de FEATURE-002 sigue funcionando;
+- confirmar que no hay regresiones en datos existentes.
