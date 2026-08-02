@@ -1,5 +1,29 @@
 # Decisiones de producto
 
+## Dev — Recuperación limitada de datos sintéticos instalados
+
+Decisiones registradas en INT-DEV-001 / ENV-DEV-001:
+
+- La variante Dev puede recuperar UUID inválidos de sesiones sintéticas antiguas cuando bloquean la migración estricta.
+- La recuperación está prohibida en Producción, Preview y Scanner Test.
+- La recuperación solo puede tocar `sesiones_lectura.uuid`.
+- Los demás campos de sesión, libros, progreso, estadísticas, portadas, etiquetas y notas deben permanecer intactos.
+- Si la base contiene corrupción distinta de UUID nulos, vacíos o duplicados, la migración debe seguir fallando de forma segura.
+- La recuperación debe ejecutarse dentro de la transacción exclusiva de migración y ser idempotente.
+
+## Scanner ISBN — Validación visual asistida por OCR local
+
+Decisiones registradas en INT-DEV-001 / WP-10D:
+
+- El decoder de barras y el OCR son fuentes independientes.
+- El OCR no sustituye al decoder; lo valida visualmente antes de consultar catálogos.
+- El OCR debe ejecutarse localmente en Android con modelo embebido en la APK.
+- No se permite OCR remoto ni envío de imágenes a servidores.
+- La imagen temporal usada para OCR debe descartarse al finalizar, incluso si el OCR falla.
+- Un `MATCH` no consulta automáticamente: el usuario confirma la búsqueda.
+- Una `DISCREPANCY` debe mostrar el ISBN escaneado y el ISBN impreso detectado, y exigir elección explícita.
+- Un resultado `UNCERTAIN`, `AMBIGUOUS` o `ERROR` debe conservar la salida manual como fallback seguro.
+
 ## Sesiones de lectura — Pausa y reanudación
 
 Decisiones registradas en WP-11:

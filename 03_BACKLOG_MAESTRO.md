@@ -1,5 +1,43 @@
 # Backlog maestro
 
+## ENV-DEV-001 — Base sintética Dev bloqueada por UUID inválidos de sesiones
+
+Estado: implementado y probado automáticamente; pendiente de comprobar arranque real de Dev.
+
+Evidencia:
+
+- Rama integrada: `integration/dev-next`.
+- Commit funcional: `60ab20a fix: recuperar UUID sintéticos inválidos solo en Dev`.
+- La recuperación se limita a `extra.appVariant === "development"`.
+- Solo modifica `sesiones_lectura.uuid` cuando el valor es nulo, vacío o duplicado.
+- No modifica libros, progreso, fechas, estadísticas, portadas, etiquetas, notas ni tiempos de lectura.
+- Producción, Preview y Scanner Test conservan el bloqueo seguro ante bases incompatibles.
+- Pruebas dirigidas: `database.test.js` y `reading-sessions.test.js` aprobadas.
+- Suite integrada posterior: 19 suites y 310 tests aprobados.
+
+## SCANNER-001 — El decoder de cámara podía devolver un ISBN válido pero incorrecto
+
+Estado: OCR implementado; pendiente de validación física.
+
+Evidencia:
+
+- Rama integrada: `integration/dev-next`.
+- Commit JS/UI: `2cae2bc feat: validar ISBN impreso con OCR local`.
+- Commit nativo complementario: `b03b6d3 fix: incluir implementacion Android del OCR local`.
+- Módulo local: `modules/expo-isbn-ocr`.
+- OCR local Android con ML Kit `com.google.mlkit:text-recognition:16.0.1`.
+- Sin OCR remoto y sin envío de imágenes a internet.
+- La búsqueda bibliográfica no se dispara automáticamente.
+- Estados cubiertos: `MATCH`, `DISCREPANCY`, `UNCERTAIN`, `AMBIGUOUS`, `ERROR`, `CANCELED`.
+- Pruebas dirigidas OCR/scanner/ISBN: 6 suites y 52 tests aprobados.
+- Suite integrada posterior: 19 suites y 310 tests aprobados.
+
+Pendiente físico:
+
+- Probar `Cómo ser un estoico` con ISBN impreso `9789878318424`.
+- Probar al menos tres libros físicos adicionales.
+- Validar coincidencia, discrepancia, reescaneo, entrada manual y ausencia de consulta automática.
+
 ## BUG-005 — La pausa y reanudación no estaban disponibles claramente durante una sesión activa
 
 Estado: resuelto en WP-11.

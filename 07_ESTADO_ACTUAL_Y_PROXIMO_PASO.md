@@ -2,83 +2,55 @@
 
 ## Estado actual
 
-WP-12A2 fue detenido durante la validación física en Dev.
+INT-DEV-001 está en ejecución sobre `integration/dev-next`.
 
-Resultado:
+Resultado implementado:
 
-- APK Dev de WP-12A1 instalada correctamente en sitio.
-- Dev abrió como package correcto.
-- La validación funcional/visual no pudo continuar porque SQLite bloqueó el arranque con datos instalados incompatibles.
+- ENV-DEV-001: recuperación controlada de UUID inválidos de sesiones sintéticas antiguas, aislada exclusivamente a Dev.
+- WP-10D / SCANNER-001: validación visual asistida por OCR local del ISBN impreso.
+- Expo SDK 54 alineado de `54.0.35` a `54.0.36`.
 
-Rama:
+Commits funcionales:
 
-- `test/wp-12a2-dev-device-validation`
+- `60ab20a fix: recuperar UUID sintéticos inválidos solo en Dev`.
+- `2cae2bc feat: validar ISBN impreso con OCR local`.
+- `b03b6d3 fix: incluir implementacion Android del OCR local`.
+- `5aef1c3 chore: alinear patch de Expo SDK 54`.
 
-APK utilizada:
+Validación automática integrada:
 
-- Ruta: `E:\Temp\wp-12a1-dev-build\artifacts\mi-biblioteca-dev-wp12a1-148e165.apk`
-- SHA-256: `667A978372C3114DE54B5A890CFEEFD02AD1AA9FA466EEFD9048C7AF70473A5B`
-- Package: `com.elpidioluna.mibiblioteca.dev`
-- Nombre visible: `Mi Biblioteca Dev`
-- versionCode: `1`
-- versionName: `1.0.0`
-- Firma SHA-256: `fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c`
+- `npx expo install --check`: aprobado.
+- `npx expo-doctor`: 18/18 checks aprobados.
+- `npm test -- --runInBand`: 19 suites y 310 tests aprobados.
+- `npx expo lint`: aprobado.
+- `npx tsc --noEmit`: aprobado.
+- `git diff --check`: aprobado.
+- Autolinking Android detecta `expo-isbn-ocr`.
 
-Instalación:
+Estado de IDs:
 
-- Comando: `adb -s 115272548R007454 install -r "E:\Temp\wp-12a1-dev-build\artifacts\mi-biblioteca-dev-wp12a1-148e165.apk"`
-- Resultado: `Performing Streamed Install` / `Success`
-- `firstInstallTime` Dev antes/después: `2026-07-15 00:19:57` / `2026-07-15 00:19:57`
-- `lastUpdateTime` Dev antes/después: `2026-07-15 03:08:14` / `2026-08-01 23:54:36`
-- No se usó `-d`.
-- No se desinstaló.
-- No se ejecutó `pm clear`.
-
-Bloqueo:
-
-```text
-La biblioteca permanece sellada
-SQLite no pudo inicializar la biblioteca: La base contiene sesiones con identificadores inválidos. No se aplicó la migración del esquema.
-```
-
-Evidencia externa:
-
-- `E:\Temp\wp-12a2-dev-validation\screenshots\dev-sqlite-init-blocker.png`
-
-Estado de validación:
-
-- No se creó libro sintético.
-- No se inició sesión sintética.
-- No se modificaron datos reales por UI.
-- No se pudo validar `Iniciar sesión de lectura`.
-- No se pudo validar `Ver centro de lectura`.
-- No se pudo validar controlador compacto.
-- No se pudo validar pausa/reanudación/detención.
-- No se pudo validar teclado, safe area ni contenido inferior.
-- No se solicitó confirmación visual final del usuario.
-
-IDs:
-
+- `ENV-DEV-001`: implementado y probado automáticamente; pendiente de comprobar arranque real de Dev.
+- `SCANNER-001`: OCR implementado; pendiente de validación física.
 - `UX-003`: implementado, pendiente de validación física.
 - `UI-005`: implementado/consolidado, pendiente de validación física.
 
-Variantes:
+Variantes protegidas:
 
-| Variante | Package | Estado WP-12A2 |
+| Variante | Package | Estado |
 |---|---|---|
 | Producción | `com.elpidioluna.mibiblioteca` | no abierta ni modificada |
-| Dev | `com.elpidioluna.mibiblioteca.dev` | actualizada en sitio; bloqueada por SQLite al abrir |
+| Dev | `com.elpidioluna.mibiblioteca.dev` | pendiente de APK integrada y comprobación de arranque |
 | Preview/Prueba | `com.elpidioluna.mibiblioteca.preview` | no abierta ni modificada |
 | Scanner Test | `com.elpidioluna.mibiblioteca.scannertest` | no abierta ni modificada |
 
 ## Próximo paso recomendado
 
-Crear un paquete específico para preparar una Dev validable antes de repetir WP-12A2.
+Completar FASE C de INT-DEV-001:
 
-Opciones a decidir explícitamente:
+1. Generar una única APK Dev desde un worktree temporal limpio.
+2. Verificar package `com.elpidioluna.mibiblioteca.dev`, versionado y firma.
+3. Instalar únicamente Dev con `adb install -r`.
+4. Abrir exclusivamente Dev y confirmar que SQLite inicializa.
+5. Solicitar validación manual del usuario para WP-12 y OCR físico.
 
-1. Si los datos de Dev son descartables, autorizar una limpieza controlada de Dev y repetir la validación con datos sintéticos.
-2. Si los datos de Dev deben preservarse, crear un paquete de recuperación/exportación compatible antes de limpiar o migrar.
-3. Si se prefiere aislar más, crear una variante temporal nueva dedicada a validación visual sin tocar Dev.
-
-No actualizar Preview ni Producción hasta completar una validación física exitosa.
+No actualizar Preview ni Producción hasta completar una validación física exitosa en Dev.
