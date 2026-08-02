@@ -1,0 +1,7 @@
+{
+  "name": "expo-isbn-ocr",
+  "version": "0.1.0",
+  "description": "Local Expo module for offline ISBN OCR using ML Kit Text Recognition.",
+  "main": "index.js",
+  "private": true
+}

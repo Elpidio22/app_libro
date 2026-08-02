@@ -15,6 +15,7 @@ import {
 import { useFocusEffect } from 'expo-router';
 import Constants from 'expo-constants';
 import { CameraView, useCameraPermissions } from 'expo-camera';
+import { File } from 'expo-file-system';
 import * as ImagePicker from 'expo-image-picker';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
@@ -34,6 +35,10 @@ import {
   isScannerTestVariant,
   summarizeTrace,
 } from '../services/isbnDiagnostics';
+import {
+  OCR_ISBN_STATUS,
+  validarISBNImpresoConOCR,
+} from '../services/isbnOcrService';
 import {
   descartarPortadaTemporal,
   obtenerFeedbackPortada,
@@ -60,6 +65,16 @@ const CAMERA_DIAGNOSTIC_EMPTY = {
   ready: false,
   mountError: '',
   lastEvent: 'idle',
+};
+
+const OCR_RESULT_EMPTY = {
+  status: '',
+  barcodeIsbn: '',
+  ocrIsbns: [],
+  matchedIsbn: '',
+  printedIsbn: '',
+  errorCode: '',
+  errorMessage: '',
 };
 
 function camposPersistibles(resultado, isbnConfirmado = resultado.isbn) {
@@ -95,6 +110,8 @@ function mensajeParaResultado(resultado) {
 export default function AltaLibroScreen() {
   const scanLock = useRef(false);
   const searchLockRef = useRef(false);
+  const ocrLockRef = useRef(false);
+  const cameraRef = useRef(null);
   const scanSamplesRef = useRef([]);
   const diagnosticAttemptRef = useRef(0);
   const { scrollRef: formScrollRef, keyboardHeight, onInputFocus, onScroll } = useKeyboardAwareScroll();
@@ -107,6 +124,7 @@ export default function AltaLibroScreen() {
   const [isFocused, setIsFocused] = useState(false);
   const [paused, setPaused] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [ocrProcessing, setOcrProcessing] = useState(false);
   const [searchingManual, setSearchingManual] = useState(false);
   const [saving, setSaving] = useState(false);
   const [confirmando, setConfirmando] = useState(false);
@@ -121,6 +139,7 @@ export default function AltaLibroScreen() {
   const [formulario, setFormulario] = useState(FORMULARIO_VACIO);
   const [isbnDiagnostics, setIsbnDiagnostics] = useState([]);
   const [cameraDiagnostic, setCameraDiagnostic] = useState(CAMERA_DIAGNOSTIC_EMPTY);
+  const [ocrResult, setOcrResult] = useState(OCR_RESULT_EMPTY);
 
   useFocusEffect(useCallback(() => {
     isMountedRef.current = true;
@@ -129,6 +148,7 @@ export default function AltaLibroScreen() {
       isMountedRef.current = false;
       searchControllerRef.current?.abort();
       searchControllerRef.current = null;
+      ocrLockRef.current = false;
       descartarPortadaTemporal(portadaTemporalRef.current);
       portadaTemporalRef.current = null;
       setIsFocused(false);
@@ -138,12 +158,14 @@ export default function AltaLibroScreen() {
   function limpiarEscaner() {
     searchControllerRef.current?.abort();
     searchControllerRef.current = null;
+    ocrLockRef.current = false;
     descartarPortadaTemporal(portadaTemporalRef.current);
     portadaTemporalRef.current = null;
     scanLock.current = false;
     searchLockRef.current = false;
     setPaused(false);
     setLoading(false);
+    setOcrProcessing(false);
     setConfirmando(false);
     setTorchEnabled(false);
     setCodigoDetectado(null);
@@ -152,6 +174,7 @@ export default function AltaLibroScreen() {
     setScanStatus(ISBN_SCAN_STATUS.SCANNING);
     setCandidateIsbn('');
     setConfirmedIsbn('');
+    setOcrResult(OCR_RESULT_EMPTY);
     setFormulario(FORMULARIO_VACIO);
     setMensaje('Alinea el código ISBN dentro del marco');
   }
@@ -188,14 +211,17 @@ export default function AltaLibroScreen() {
     setModo('manual');
     scanLock.current = false;
     searchLockRef.current = false;
+    ocrLockRef.current = false;
     setPaused(false);
     setLoading(false);
+    setOcrProcessing(false);
     setConfirmando(false);
     scanSamplesRef.current = [];
     setScanSamples([]);
     setScanStatus(ISBN_SCAN_STATUS.SCANNING);
     setCandidateIsbn('');
     setConfirmedIsbn(isbn);
+    setOcrResult(OCR_RESULT_EMPTY);
     setFormulario({ ...FORMULARIO_VACIO, isbn });
   }
 
@@ -212,8 +238,81 @@ export default function AltaLibroScreen() {
     mantenerInputVisible(event);
   }
 
-  const detectarISBN = useCallback(async ({ type, data }) => {
-    if (scanLock.current || loading || confirmando) return;
+  async function capturarImagenTemporalOCR() {
+    if (!cameraRef.current?.takePictureAsync) {
+      throw Object.assign(new Error('La cámara no permite capturar una imagen temporal.'), {
+        code: 'OCR_CAPTURE_UNAVAILABLE',
+      });
+    }
+    return cameraRef.current.takePictureAsync({
+      quality: 0.55,
+      skipProcessing: true,
+    });
+  }
+
+  async function descartarImagenTemporalOCR(uri) {
+    try {
+      if (!uri) return;
+      new File(uri).delete();
+    } catch (error) {
+      registrarCamaraDiagnostico({
+        lastEvent: 'ocr_temp_cleanup_failed',
+        mountError: error?.message || 'ocr_temp_cleanup_failed',
+      });
+    }
+  }
+
+  async function validarCandidatoConOCR(isbn, diagnosticAttempt) {
+    if (ocrLockRef.current) return;
+    ocrLockRef.current = true;
+    setOcrProcessing(true);
+    setOcrResult(OCR_RESULT_EMPTY);
+    setMensaje(`Verificando el ISBN impreso ${isbn} con OCR local...`);
+    registrarEventoDiagnostico(diagnosticAttempt, {
+      stage: 'ocr_started',
+      displayedISBN: isbn,
+    });
+
+    const resultado = await validarISBNImpresoConOCR({
+      barcodeIsbn: isbn,
+      captureImage: capturarImagenTemporalOCR,
+      cleanupImageUri: descartarImagenTemporalOCR,
+    });
+
+    ocrLockRef.current = false;
+    if (!isMountedRef.current) return;
+    setOcrProcessing(false);
+    setOcrResult(resultado);
+    registrarEventoDiagnostico(diagnosticAttempt, {
+      stage: 'ocr_result',
+      ocrStatus: resultado.status,
+      displayedISBN: isbn,
+      printedISBN: resultado.printedIsbn,
+      ocrCandidates: resultado.ocrIsbns,
+      error: resultado.errorCode || '',
+    });
+
+    if (resultado.status === OCR_ISBN_STATUS.MATCH) {
+      setMensaje('ISBN verificado visualmente. Confirma la búsqueda si coincide con tu libro.');
+      return;
+    }
+    if (resultado.status === OCR_ISBN_STATUS.DISCREPANCY) {
+      setMensaje('El ISBN del código de barras no coincide con el ISBN impreso.');
+      return;
+    }
+    if (resultado.status === OCR_ISBN_STATUS.AMBIGUOUS) {
+      setMensaje('El OCR detectó varios ISBN posibles. Elige uno explícitamente o reintenta.');
+      return;
+    }
+    if (resultado.status === OCR_ISBN_STATUS.UNCERTAIN) {
+      setMensaje('El OCR no pudo leer un ISBN impreso con seguridad.');
+      return;
+    }
+    setMensaje('No se pudo ejecutar el OCR local. Puedes confirmar el ISBN escaneado o cargarlo manualmente.');
+  }
+
+  async function detectarISBN({ type, data }) {
+    if (scanLock.current || loading || ocrProcessing || confirmando) return;
     const isbn = normalizarISBN(data);
     const variantes = obtenerVariantesISBN(isbn);
     const diagnosticAttempt = diagnosticAttemptRef.current + 1;
@@ -243,6 +342,7 @@ export default function AltaLibroScreen() {
       scanLock.current = true;
       setPaused(true);
       setCandidateIsbn('');
+      setOcrResult(OCR_RESULT_EMPTY);
       registrarEventoDiagnostico(diagnosticAttempt, {
         stage: 'scan_state',
         scanState: decision.status,
@@ -262,7 +362,7 @@ export default function AltaLibroScreen() {
         candidates: decision.candidates.map((candidate) => candidate.isbn),
         displayedISBN: decision.candidateIsbn,
       });
-      setMensaje('ISBN detectado. Comparalo con el ISBN impreso antes de buscar.');
+      await validarCandidatoConOCR(decision.candidateIsbn, diagnosticAttempt);
       return;
     }
 
@@ -337,7 +437,7 @@ export default function AltaLibroScreen() {
       if (searchControllerRef.current === controller) searchControllerRef.current = null;
       if (isMountedRef.current && !controller.signal.aborted) setLoading(false);
     }
-  }, [confirmando, loading]);
+  }
 
   async function consultarISBNConfirmado(isbn) {
     if (!isbn || searchLockRef.current) return;
@@ -592,6 +692,19 @@ export default function AltaLibroScreen() {
   }
 
   function PanelDecisionEscaneo() {
+    if (ocrProcessing && candidateIsbn) {
+      return (
+        <View style={styles.decisionPanel}>
+          <ActivityIndicator color={Theme.colors.accentInteractive} />
+          <Text style={styles.decisionTitle}>Verificando ISBN impreso</Text>
+          <Text style={styles.candidateISBN}>{candidateIsbn}</Text>
+          <Text style={styles.decisionText}>
+            Estamos leyendo el nÃºmero impreso con OCR local. La imagen temporal se descarta al terminar.
+          </Text>
+        </View>
+      );
+    }
+
     if (scanStatus === ISBN_SCAN_STATUS.UNSTABLE) {
       return (
         <View style={styles.decisionPanel}>
@@ -613,29 +726,71 @@ export default function AltaLibroScreen() {
     }
 
     if (scanStatus === ISBN_SCAN_STATUS.CANDIDATE && candidateIsbn) {
+      const permiteBuscarCandidato = [
+        OCR_ISBN_STATUS.MATCH,
+        OCR_ISBN_STATUS.UNCERTAIN,
+        OCR_ISBN_STATUS.ERROR,
+        '',
+      ].includes(ocrResult.status);
+      const ocrIcon = ocrResult.status === OCR_ISBN_STATUS.MATCH
+        ? 'checkmark-circle-outline'
+        : ocrResult.status === OCR_ISBN_STATUS.DISCREPANCY || ocrResult.status === OCR_ISBN_STATUS.AMBIGUOUS
+          ? 'warning-outline'
+          : 'eye-outline';
+      const ocrColor = ocrResult.status === OCR_ISBN_STATUS.MATCH
+        ? Theme.colors.success
+        : ocrResult.status === OCR_ISBN_STATUS.DISCREPANCY || ocrResult.status === OCR_ISBN_STATUS.AMBIGUOUS
+          ? Theme.colors.warning
+          : Theme.colors.accentInteractive;
       return (
         <View style={styles.decisionPanel}>
-          <Ionicons name="checkmark-circle-outline" size={24} color={Theme.colors.accentInteractive} />
-          <Text style={styles.decisionTitle}>ISBN detectado</Text>
+          <Ionicons name={ocrIcon} size={24} color={ocrColor} />
+          <Text style={styles.decisionTitle}>
+            {ocrResult.status === OCR_ISBN_STATUS.MATCH ? 'ISBN verificado' : 'ISBN detectado'}
+          </Text>
           <Text style={styles.candidateISBN}>{candidateIsbn}</Text>
           <Text style={styles.decisionText}>
-            Comparalo con el numero impreso en el libro. Si no coincide, no busques: ingresalo manualmente.
+            {ocrResult.status === OCR_ISBN_STATUS.MATCH
+              ? 'El nÃºmero impreso coincide con el cÃ³digo detectado. La bÃºsqueda queda pendiente de tu confirmaciÃ³n.'
+              : ocrResult.status === OCR_ISBN_STATUS.DISCREPANCY
+                ? `El OCR leyÃ³ otro ISBN impreso: ${ocrResult.printedIsbn}. Elige explÃ­citamente cuÃ¡l usar.`
+                : ocrResult.status === OCR_ISBN_STATUS.AMBIGUOUS
+                  ? `El OCR leyÃ³ varios ISBN: ${ocrResult.ocrIsbns.join(', ')}. Reintenta o ingresa el correcto.`
+                  : ocrResult.status === OCR_ISBN_STATUS.UNCERTAIN
+                    ? 'El OCR no pudo confirmar un ISBN impreso. Puedes buscar el escaneado si lo comparaste visualmente.'
+                    : ocrResult.status === OCR_ISBN_STATUS.ERROR
+                      ? 'El OCR local no pudo procesar la imagen temporal. Puedes confirmar el ISBN escaneado o cargarlo manualmente.'
+                      : 'Compara el nÃºmero con el ISBN impreso antes de buscar.'}
           </Text>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`Buscar este ISBN ${candidateIsbn}`}
-            style={({ pressed }) => [styles.confirmSearchButton, pressed && styles.segmentPressed, loading && styles.disabled]}
-            onPress={() => consultarISBNConfirmado(candidateIsbn)}
-            disabled={loading}
-          >
-            <Ionicons name="search" size={19} color={Theme.colors.background} />
-            <Text style={styles.confirmSearchText}>BUSCAR ESTE ISBN</Text>
-          </Pressable>
+          {permiteBuscarCandidato ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Buscar este ISBN ${candidateIsbn}`}
+              style={({ pressed }) => [styles.confirmSearchButton, pressed && styles.segmentPressed, loading && styles.disabled]}
+              onPress={() => consultarISBNConfirmado(candidateIsbn)}
+              disabled={loading}
+            >
+              <Ionicons name="search" size={19} color={Theme.colors.background} />
+              <Text style={styles.confirmSearchText}>BUSCAR ESTE ISBN</Text>
+            </Pressable>
+          ) : null}
+          {ocrResult.status === OCR_ISBN_STATUS.DISCREPANCY && ocrResult.printedIsbn ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Buscar ISBN impreso ${ocrResult.printedIsbn}`}
+              style={({ pressed }) => [styles.confirmSearchButton, styles.warningSearchButton, pressed && styles.segmentPressed, loading && styles.disabled]}
+              onPress={() => consultarISBNConfirmado(ocrResult.printedIsbn)}
+              disabled={loading}
+            >
+              <Ionicons name="search" size={19} color={Theme.colors.background} />
+              <Text style={styles.confirmSearchText}>BUSCAR ISBN IMPRESO</Text>
+            </Pressable>
+          ) : null}
           <View style={styles.decisionActions}>
             <Pressable style={styles.secondaryButtonCompact} onPress={limpiarEscaner}>
               <Text style={styles.secondaryText}>VOLVER A ESCANEAR</Text>
             </Pressable>
-            <Pressable style={styles.secondaryButtonCompact} onPress={() => abrirModoManual('')}>
+            <Pressable style={styles.secondaryButtonCompact} onPress={() => abrirModoManual(ocrResult.printedIsbn || candidateIsbn)}>
               <Text style={styles.secondaryText}>CORREGIR MANUALMENTE</Text>
             </Pressable>
           </View>
@@ -752,6 +907,7 @@ export default function AltaLibroScreen() {
       <View style={styles.cameraContainer}>
         {isFocused && !loading ? (
           <CameraView
+            ref={cameraRef}
             style={StyleSheet.absoluteFill}
             facing="back"
             enableTorch={torchEnabled}
@@ -886,6 +1042,7 @@ const styles = StyleSheet.create({
   decisionText: { color: Theme.colors.textSecondary, fontFamily: Theme.typography.families.interface, ...Theme.typography.body, textAlign: 'center' },
   candidateISBN: { color: Theme.colors.accentInteractive, fontFamily: Theme.typography.families.interfaceSemiBold, fontSize: 28, letterSpacing: 1.4, textAlign: 'center' },
   confirmSearchButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: Theme.spacing.sm, alignSelf: 'stretch', paddingHorizontal: Theme.spacing.lg, backgroundColor: Theme.colors.accentInteractive, borderRadius: Theme.radii.md },
+  warningSearchButton: { backgroundColor: Theme.colors.warning },
   confirmSearchText: { color: Theme.colors.background, fontFamily: Theme.typography.families.interfaceSemiBold, ...Theme.typography.button },
   decisionActions: { width: '100%', flexDirection: 'row', gap: Theme.spacing.sm },
   secondaryButtonCompact: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: Theme.spacing.sm, backgroundColor: Theme.colors.surface, borderWidth: 1, borderColor: Theme.colors.strokeStrong, borderRadius: Theme.radii.md },
