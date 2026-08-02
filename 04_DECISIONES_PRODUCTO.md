@@ -32,4 +32,18 @@ Decisiones registradas en WP-12:
 
 Validación pendiente:
 
-- Confirmar el comportamiento visual e interactivo en dispositivo dentro de WP-12A.
+- Confirmar el comportamiento visual e interactivo en dispositivo dentro de WP-12I o el paquete físico que corresponda.
+
+## Detalle del libro — Arquitectura compartida de sesiones
+
+Decisiones registradas en WP-12H:
+
+- La ficha del libro y el Centro de lectura deben consumir una única instancia compartida de control de sesión por pantalla.
+- La verdad persistente continúa siendo SQLite mediante las funciones existentes de sesiones; no se duplica escritura ni se modifica el esquema.
+- La verdad visual de sesión activa, pausada, cronómetro, modal de cierre y bloqueo de acciones vive en `useReadingSessionController`.
+- El Centro de lectura recibe el controlador como dependencia explícita y queda enfocado en presentación, formularios e historial.
+- No se permite comunicación de sesión mediante `ref` imperativa, `forwardRef`, `useImperativeHandle` ni callbacks manuales de sincronización visual.
+- Inicio, pausa, reanudación y detención deben pasar por el mismo controlador compartido tanto desde el resumen como desde el Centro de lectura.
+- Debe existir un único temporizador por ficha; el temporizador no debe duplicarse entre componentes.
+- El controlador compacto inferior debe compensar el contenido con altura medida por `onLayout`, no con una constante fija.
+- La validación automatizada de WP-12H habilita el siguiente gate; la validación física sigue pendiente.
