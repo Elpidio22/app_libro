@@ -22,6 +22,22 @@ jest.mock('@expo/vector-icons', () => {
   return { Ionicons: (props) => React.createElement('Ionicons', props) };
 });
 
+const mockScrollTo = jest.fn();
+jest.mock('../src/hooks/useKeyboardAwareScroll', () => ({
+  useKeyboardAwareScroll: () => ({
+    scrollRef: { current: { scrollTo: mockScrollTo } },
+    keyboardHeight: 0,
+    onInputFocus: jest.fn(),
+    onScroll: jest.fn(),
+  }),
+}));
+
+jest.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => ({
+    top: 0, right: 0, bottom: 12, left: 0,
+  }),
+}));
+
 const { act, fireEvent, render, waitFor } = require('@testing-library/react-native');
 const { Alert, Image } = require('react-native');
 const SQLite = require('expo-sqlite');
@@ -45,6 +61,7 @@ describe('edición de la ficha del libro', () => {
     router.back.mockClear();
     router.replace.mockClear();
     router.push.mockClear();
+    mockScrollTo.mockClear();
     await database.inicializarBaseDeDatos();
     const db = await database.getDatabase();
     await db.execAsync(`
@@ -56,6 +73,7 @@ describe('edición de la ficha del libro', () => {
       DELETE FROM sqlite_sequence;
     `);
     await database.insertarLibro({
+      uuid: 'book-0001-test-uuid',
       titulo: 'Libro editable',
       autor: 'Autora',
       paginas_totales: 120,
@@ -133,9 +151,13 @@ describe('edición de la ficha del libro', () => {
   test('la acción principal aparece solo en modo lectura', async () => {
     const view = await renderFicha();
 
-    expect(view.getByLabelText('Ir al centro de lectura: CONTINUAR LEYENDO')).toBeTruthy();
+    expect(view.queryByLabelText(/Ir al centro de lectura:/)).toBeNull();
+    expect(view.queryByTestId('book-session-compact-controller')).toBeNull();
+    expect(view.getByText('Iniciar sesión de lectura')).toBeTruthy();
+    expect(view.getByText('Ver centro de lectura')).toBeTruthy();
     await abrirEdicion(view);
-    expect(view.queryByLabelText('Ir al centro de lectura: CONTINUAR LEYENDO')).toBeNull();
+    expect(view.queryByText('Iniciar sesión de lectura')).toBeNull();
+    expect(view.queryByText('Ver centro de lectura')).toBeNull();
   });
 
   test('centro de lectura, notas, etiquetas e información siguen disponibles', async () => {
@@ -148,11 +170,14 @@ describe('edición de la ficha del libro', () => {
   });
 
   test('no duplica la acción real de iniciar sesión', async () => {
-    await database.actualizarLibro(1, { estado: 'quiero leer' });
     const view = await renderFicha();
+    const botonCentro = view.getByLabelText('Ver centro de lectura');
 
-    expect(view.getByLabelText('Ir al centro de lectura: EMPEZAR LECTURA')).toBeTruthy();
-    expect(view.getAllByText(/INICIAR SESI/).length).toBe(1);
+    await presionarPorEtiqueta(view, 'Ver centro de lectura');
+
+    expect(botonCentro.props.accessibilityRole).toBe('button');
+    expect(botonCentro.props.accessibilityHint).toMatch(/Desplaza/);
+    expect(await database.obtenerSesionActiva()).toBeNull();
   });
 
   test('muestra Sin valorar cuando no existe calificación', async () => {
@@ -280,5 +305,83 @@ describe('edición de la ficha del libro', () => {
     });
     expect(FileSystem.__list().some((uri) => uri.includes('/portadas-temporales/portada_temporal_'))).toBe(false);
     expect(FileSystem.__list().some((uri) => uri.includes('/portadas/portada_optimizada_'))).toBe(false);
+  });
+
+  test('iniciar sesion desde progreso usa el flujo real del Centro de lectura', async () => {
+    const view = await renderFicha();
+
+    await presionarTexto(view, 'Iniciar sesión de lectura');
+
+    await waitFor(async () => {
+      await expect(database.obtenerSesionActiva()).resolves.toMatchObject({ libro_uuid: 'book-0001-test-uuid' });
+    });
+    expect(mockScrollTo).not.toHaveBeenCalled();
+    expect(view.getByText('Sesión en curso')).toBeTruthy();
+    expect(view.getByText('Pausar')).toBeTruthy();
+    expect(view.getByText('Detener')).toBeTruthy();
+    expect(view.queryByText('Reanudar')).toBeNull();
+  });
+
+  test('con sesion activa el controlador compacto pausa y abre el cierre', async () => {
+    await database.iniciarSesionLectura('book-0001-test-uuid', 10);
+    const view = await renderFicha();
+
+    await waitFor(() => expect(view.getByText('Sesión en curso')).toBeTruthy());
+    const controlador = view.getByTestId('book-session-compact-controller');
+    expect(controlador.props.accessibilityLabel).toMatch(/Sesi/);
+    expect(view.getAllByLabelText('Pausar sesión de lectura').some((node) => node.props.accessibilityRole === 'button')).toBe(true);
+    expect(view.getAllByLabelText('Detener sesión de lectura').some((node) => node.props.accessibilityRole === 'button')).toBe(true);
+
+    await presionarTexto(view, 'Pausar');
+
+    await waitFor(async () => {
+      await expect(database.obtenerSesionActiva('book-0001-test-uuid')).resolves.toMatchObject({
+        pausada_en: expect.any(String),
+      });
+    });
+    expect(view.getByText('Sesión pausada')).toBeTruthy();
+    expect(view.queryByText('Pausar')).toBeNull();
+    expect(view.getByText('Reanudar')).toBeTruthy();
+
+    await presionarTexto(view, 'Detener');
+    await waitFor(() => expect(view.getByText('Cerrar sesión')).toBeTruthy());
+  });
+
+  test('con sesion pausada el controlador compacto reanuda sin crear otra sesion', async () => {
+    const inicial = await database.iniciarSesionLectura('book-0001-test-uuid', 10);
+    await database.pausarSesionLectura('book-0001-test-uuid');
+    const view = await renderFicha();
+
+    await waitFor(() => expect(view.getByText('Sesión pausada')).toBeTruthy());
+    expect(view.getByText('Reanudar')).toBeTruthy();
+    expect(view.getByText('Detener')).toBeTruthy();
+    expect(view.queryByText('Pausar')).toBeNull();
+
+    await presionarTexto(view, 'Reanudar');
+
+    await waitFor(async () => {
+      await expect(database.obtenerSesionActiva('book-0001-test-uuid')).resolves.toMatchObject({
+        id: inicial.id,
+        pausada_en: null,
+      });
+    });
+    expect(view.getByText('Sesión en curso')).toBeTruthy();
+  });
+
+  test('la compensacion inferior depende de la sesion activa', async () => {
+    const sinSesion = await renderFicha();
+    const scrollSinSesion = sinSesion.getByTestId('book-detail-scroll');
+    expect(scrollSinSesion.props.contentContainerStyle).toEqual(expect.arrayContaining([
+      expect.objectContaining({ paddingBottom: 32 }),
+    ]));
+    sinSesion.unmount();
+
+    await database.iniciarSesionLectura('book-0001-test-uuid', 10);
+    const conSesion = await renderFicha();
+    await waitFor(() => expect(conSesion.getByTestId('book-session-compact-controller')).toBeTruthy());
+    const scrollConSesion = conSesion.getByTestId('book-detail-scroll');
+    expect(scrollConSesion.props.contentContainerStyle).toEqual(expect.arrayContaining([
+      expect.objectContaining({ paddingBottom: 140 }),
+    ]));
   });
 });

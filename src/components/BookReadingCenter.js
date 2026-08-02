@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState,
+} from 'react';
 import {
   Alert, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
 } from 'react-native';
@@ -92,7 +94,7 @@ function Metric({ label, value }) {
   return <View style={styles.metric}><Text style={styles.metricValue}>{value}</Text><Text style={styles.metricLabel}>{label}</Text></View>;
 }
 
-export default function BookReadingCenter({ book, onReload }) {
+function BookReadingCenter({ book, onReload, onSessionStateChange }, ref) {
   const [tab, setTab] = useState('Resumen');
   const [sessions, setSessions] = useState([]);
   const [active, setActive] = useState(null);
@@ -195,6 +197,17 @@ export default function BookReadingCenter({ book, onReload }) {
   const calendarDays = book.fecha_inicio_lectura
     ? readingCalendarDays(book.fecha_inicio_lectura, book.estado === 'terminado' ? book.fecha_fin : today())
     : null;
+  const sessionState = {
+    active,
+    busy,
+    elapsed,
+    elapsedLabel: timerDuration(elapsed),
+    isPaused: Boolean(active?.pausada_en),
+  };
+
+  function startReadingSession() {
+    locked(() => iniciarSesionLectura(book.uuid, Number(book.pagina_actual)));
+  }
 
   function openManual() {
     setForm({
@@ -376,6 +389,18 @@ export default function BookReadingCenter({ book, onReload }) {
     });
   }
 
+  useEffect(() => {
+    onSessionStateChange?.(sessionState);
+  }, [onSessionStateChange, sessionState.active, sessionState.busy, sessionState.elapsed, sessionState.elapsedLabel, sessionState.isPaused]);
+
+  useImperativeHandle(ref, () => ({
+    getSessionState: () => sessionState,
+    startSession: startReadingSession,
+    pauseSession: pauseActiveSession,
+    resumeSession: resumeActiveSession,
+    stopSession: openStopActiveSession,
+  }));
+
   return (
     <View style={styles.root}>
       <View style={styles.tabs}>
@@ -429,7 +454,7 @@ export default function BookReadingCenter({ book, onReload }) {
                   accessibilityLabel="Iniciar sesión de lectura"
                   accessibilityState={{ disabled: busy }}
                   disabled={busy}
-                  onPress={() => locked(() => iniciarSesionLectura(book.uuid, Number(book.pagina_actual)))}
+                  onPress={startReadingSession}
                   style={[styles.primaryButton, busy && styles.disabledButton]}
                 >
                   <Text style={styles.primaryButtonText}>INICIAR SESIÓN</Text>
@@ -600,3 +625,5 @@ const styles = StyleSheet.create({
   input: { minHeight: 48, paddingHorizontal: Theme.spacing.md, color: Theme.colors.textPrimary, backgroundColor: Theme.colors.surfaceElevated, borderWidth: 1, borderColor: Theme.colors.strokeStrong, borderRadius: Theme.radii.md, fontFamily: Theme.typography.families.interface },
   multiline: { minHeight: 88, paddingTop: Theme.spacing.md, textAlignVertical: 'top' },
 });
+
+export default forwardRef(BookReadingCenter);

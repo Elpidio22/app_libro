@@ -15,6 +15,7 @@ import {
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   asignarEtiquetaALibro,
   actualizarLibro,
@@ -118,12 +119,6 @@ function calcularProgreso(libro) {
   };
 }
 
-function accionLecturaPrincipal(libro) {
-  if (libro?.estado === 'quiero leer') return 'EMPEZAR LECTURA';
-  if (libro?.estado === 'terminado' || libro?.estado === 'abandonado') return 'REGISTRAR SESIÓN';
-  return 'CONTINUAR LEYENDO';
-}
-
 function InfoRow({ label, value }) {
   return (
     <View style={styles.infoRow}>
@@ -159,13 +154,104 @@ function ProgressSummary({ libro, compact = false }) {
   );
 }
 
+function ReadingActionPanel({ busy, onStart, onViewCenter }) {
+  return (
+    <View style={styles.readingActionPanel}>
+      <View style={styles.readingActionCopy}>
+        <Text style={styles.readingActionTitle}>Lectura activa</Text>
+        <Text style={styles.readingActionHelp}>Inicia un cronómetro real o revisa el centro sin modificar datos.</Text>
+      </View>
+      <View style={styles.readingActionButtons}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Iniciar sesión de lectura"
+          accessibilityHint="Crea una sesión de lectura real para este libro"
+          accessibilityState={{ disabled: busy }}
+          disabled={busy}
+          onPress={onStart}
+          style={({ pressed }) => [styles.inlinePrimaryAction, pressed && styles.inlinePrimaryActionPressed, busy && styles.disabled]}
+        >
+          <Ionicons name="play" size={17} color={Theme.colors.background} />
+          <Text style={styles.inlinePrimaryText}>Iniciar sesión de lectura</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Ver centro de lectura"
+          accessibilityHint="Desplaza la pantalla hasta las sesiones, fechas e historial"
+          onPress={onViewCenter}
+          style={({ pressed }) => [styles.inlineSecondaryAction, pressed && styles.inlineSecondaryActionPressed]}
+        >
+          <Text style={styles.inlineSecondaryText}>Ver centro de lectura</Text>
+          <Ionicons name="arrow-down" size={16} color={Theme.colors.accentBright} />
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+function CompactSessionController({
+  busy,
+  elapsedLabel,
+  isPaused,
+  onPause,
+  onResume,
+  onStop,
+  safeBottom,
+}) {
+  const statusText = isPaused ? 'Sesión pausada' : 'Sesión en curso';
+  const primaryText = isPaused ? 'Reanudar' : 'Pausar';
+  const primaryLabel = isPaused ? 'Reanudar sesión de lectura' : 'Pausar sesión de lectura';
+  const primaryHint = isPaused
+    ? 'Continúa la misma sesión pausada'
+    : 'Congela el tiempo efectivo sin cerrar la sesión';
+  return (
+    <View
+      testID="book-session-compact-controller"
+      accessibilityRole="summary"
+      accessibilityLabel={`${statusText}. Tiempo de lectura ${elapsedLabel}`}
+      style={[styles.sessionDock, { paddingBottom: Theme.spacing.md + safeBottom }]}
+    >
+      <View style={styles.sessionDockCopy}>
+        <Text style={styles.sessionDockStatus}>{statusText}</Text>
+        <Text style={styles.sessionDockTime}>{elapsedLabel}</Text>
+      </View>
+      <View style={styles.sessionDockActions}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={primaryLabel}
+          accessibilityHint={primaryHint}
+          accessibilityState={{ disabled: busy, selected: isPaused }}
+          disabled={busy}
+          onPress={isPaused ? onResume : onPause}
+          style={({ pressed }) => [styles.sessionDockPrimary, pressed && styles.sessionDockPrimaryPressed, busy && styles.disabled]}
+        >
+          <Text style={styles.sessionDockPrimaryText}>{primaryText}</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Detener sesión de lectura"
+          accessibilityHint="Abre el flujo de cierre sin descartar automáticamente la sesión"
+          accessibilityState={{ disabled: busy }}
+          disabled={busy}
+          onPress={onStop}
+          style={({ pressed }) => [styles.sessionDockSecondary, pressed && styles.sessionDockSecondaryPressed, busy && styles.disabled]}
+        >
+          <Text style={styles.sessionDockSecondaryText}>Detener</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
 export default function LibroDetalleScreen() {
   const { scrollRef, keyboardHeight, onInputFocus, onScroll } = useKeyboardAwareScroll();
+  const safeAreaInsets = useSafeAreaInsets();
   const isMountedRef = useRef(false);
   const portadaTemporalRef = useRef(null);
   const isProcessingTagsRef = useRef(false);
   const libroPersistidoRef = useRef(null);
   const centroLecturaYRef = useRef(0);
+  const readingCenterRef = useRef(null);
   const { id } = useLocalSearchParams();
   const router = useRouter();
   const [libro, setLibro] = useState(null);
@@ -176,6 +262,13 @@ export default function LibroDetalleScreen() {
   const [etiquetasAsignadas, setEtiquetasAsignadas] = useState(new Set());
   const [nuevaEtiqueta, setNuevaEtiqueta] = useState('');
   const [procesandoEtiquetas, setProcesandoEtiquetas] = useState(false);
+  const [readingSession, setReadingSession] = useState({
+    active: null,
+    busy: false,
+    elapsed: 0,
+    elapsedLabel: '00:00',
+    isPaused: false,
+  });
 
   const cargarLibro = useCallback(async (isActive = () => isMountedRef.current) => {
     if (isActive()) setLoading(true);
@@ -439,12 +532,43 @@ export default function LibroDetalleScreen() {
     );
   }
 
+  const actualizarEstadoSesionLectura = useCallback((estado) => {
+    setReadingSession(estado);
+  }, []);
+
+  function verCentroLectura() {
+    scrollRef.current?.scrollTo({ y: centroLecturaYRef.current, animated: true });
+  }
+
+  function iniciarSesionDesdeResumen() {
+    readingCenterRef.current?.startSession();
+  }
+
+  function pausarSesionDesdeControl() {
+    readingCenterRef.current?.pauseSession();
+  }
+
+  function reanudarSesionDesdeControl() {
+    readingCenterRef.current?.resumeSession();
+  }
+
+  function detenerSesionDesdeControl() {
+    readingCenterRef.current?.stopSession();
+  }
+
   if (loading || !libro) {
     return <View style={styles.center}><ActivityIndicator size="large" color={Theme.colors.accentBright} /></View>;
   }
 
   const etiquetasAsignadasVisibles = etiquetas.filter((etiqueta) => etiquetasAsignadas.has(etiqueta.uuid));
-  const accionPrincipal = accionLecturaPrincipal(libro);
+  const mostrarControlSesion = !editando && Boolean(readingSession.active);
+  const paddingInferiorContenido = (
+    editando
+      ? 164
+      : mostrarControlSesion
+        ? 128 + safeAreaInsets.bottom
+        : Theme.spacing.xxxl
+  ) + (Platform.OS === 'android' ? keyboardHeight : 0);
 
   return (
     <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -472,13 +596,12 @@ export default function LibroDetalleScreen() {
         </Pressable>
       </View>
       <ScrollView
+        testID="book-detail-scroll"
         ref={scrollRef}
         style={styles.scroll}
         contentContainerStyle={[
           styles.content,
-          !editando && styles.contentWithBottomAction,
-          editando && styles.editContent,
-          Platform.OS === 'android' && { paddingBottom: (editando ? 164 : 188) + keyboardHeight },
+          { paddingBottom: paddingInferiorContenido },
         ]}
         onScroll={onScroll}
         scrollEventThrottle={16}
@@ -549,6 +672,13 @@ export default function LibroDetalleScreen() {
             <PremiumCard style={styles.card}>
               <Text style={styles.sectionTitle}>Progreso</Text>
               <ProgressSummary libro={libro} />
+              {!readingSession.active ? (
+                <ReadingActionPanel
+                  busy={readingSession.busy}
+                  onStart={iniciarSesionDesdeResumen}
+                  onViewCenter={verCentroLectura}
+                />
+              ) : null}
             </PremiumCard>
             <PremiumCard style={styles.ratingCard}>
               <Text style={styles.sectionTitle}>Valoración</Text>
@@ -560,7 +690,12 @@ export default function LibroDetalleScreen() {
             >
               <Text style={styles.sectionTitle}>Centro de lectura</Text>
               <Text style={styles.sectionHelp}>Sesiones, fechas, historial y ritmo sin perder el contexto de este libro.</Text>
-              <BookReadingCenter book={libro} onReload={cargarLibro} />
+              <BookReadingCenter
+                ref={readingCenterRef}
+                book={libro}
+                onReload={cargarLibro}
+                onSessionStateChange={actualizarEstadoSesionLectura}
+              />
             </View>
             <PremiumCard style={styles.card}>
               <Text style={styles.sectionTitle}>Notas</Text>
@@ -721,18 +856,16 @@ export default function LibroDetalleScreen() {
         </Pressable>
         </> : null}
       </ScrollView>
-      {!editando ? (
-        <View style={styles.bottomActionBar}>
-          <Pressable
-            style={({ pressed }) => [styles.bottomPrimaryAction, pressed && styles.bottomPrimaryActionPressed]}
-            onPress={() => scrollRef.current?.scrollTo({ y: centroLecturaYRef.current, animated: true })}
-            accessibilityRole="button"
-            accessibilityLabel={`Ir al centro de lectura: ${accionPrincipal}`}
-          >
-            <Text style={styles.bottomPrimaryText}>{accionPrincipal}</Text>
-            <Ionicons name="arrow-down" size={18} color={Theme.colors.textPrimary} />
-          </Pressable>
-        </View>
+      {mostrarControlSesion ? (
+        <CompactSessionController
+          busy={readingSession.busy}
+          elapsedLabel={readingSession.elapsedLabel}
+          isPaused={readingSession.isPaused}
+          onPause={pausarSesionDesdeControl}
+          onResume={reanudarSesionDesdeControl}
+          onStop={detenerSesionDesdeControl}
+          safeBottom={safeAreaInsets.bottom}
+        />
       ) : null}
     </KeyboardAvoidingView>
   );
@@ -833,8 +966,26 @@ const styles = StyleSheet.create({
   readDivider: { height: 1, backgroundColor: Theme.colors.stroke },
   notesText: { color: Theme.colors.textPrimary, fontFamily: Theme.typography.families.interface, ...Theme.typography.body },
   emptyNotes: { color: Theme.colors.textTertiary, fontStyle: 'italic' },
-  bottomActionBar: { position: 'absolute', left: 0, right: 0, bottom: 0, padding: Theme.spacing.lg, paddingTop: Theme.spacing.md, backgroundColor: Theme.colors.overlay, borderTopWidth: 1, borderTopColor: Theme.colors.strokeStrong },
-  bottomPrimaryAction: { minHeight: 54, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: Theme.spacing.sm, borderRadius: Theme.radii.lg, backgroundColor: Theme.colors.accentInteractive, borderWidth: 1, borderColor: Theme.colors.strokeFocus },
-  bottomPrimaryActionPressed: { backgroundColor: Theme.colors.accentPressed, transform: [{ scale: Theme.motion.pressScale }] },
-  bottomPrimaryText: { color: Theme.colors.textPrimary, fontFamily: Theme.typography.families.interfaceSemiBold, ...Theme.typography.button },
+  readingActionPanel: { marginTop: Theme.spacing.lg, paddingTop: Theme.spacing.lg, borderTopWidth: 1, borderTopColor: Theme.colors.stroke },
+  readingActionCopy: { marginBottom: Theme.spacing.md },
+  readingActionTitle: { color: Theme.colors.textPrimary, fontFamily: Theme.typography.families.interfaceSemiBold, ...Theme.typography.cardTitle },
+  readingActionHelp: { marginTop: Theme.spacing.xs, color: Theme.colors.textSecondary, fontFamily: Theme.typography.families.interface, ...Theme.typography.secondary },
+  readingActionButtons: { gap: Theme.spacing.sm },
+  inlinePrimaryAction: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: Theme.spacing.sm, paddingHorizontal: Theme.spacing.md, borderRadius: Theme.radii.md, backgroundColor: Theme.colors.accentInteractive },
+  inlinePrimaryActionPressed: { backgroundColor: Theme.colors.accentPressed, transform: [{ scale: Theme.motion.pressScale }] },
+  inlinePrimaryText: { color: Theme.colors.background, fontFamily: Theme.typography.families.interfaceSemiBold, ...Theme.typography.button },
+  inlineSecondaryAction: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: Theme.spacing.sm, paddingHorizontal: Theme.spacing.md, borderWidth: 1, borderColor: Theme.colors.strokeStrong, borderRadius: Theme.radii.md, backgroundColor: Theme.colors.surface },
+  inlineSecondaryActionPressed: { backgroundColor: Theme.colors.surfacePressed, borderColor: Theme.colors.accentStroke },
+  inlineSecondaryText: { color: Theme.colors.accentBright, fontFamily: Theme.typography.families.interfaceSemiBold, ...Theme.typography.button },
+  sessionDock: { position: 'absolute', left: Theme.spacing.md, right: Theme.spacing.md, bottom: Theme.spacing.sm, flexDirection: 'row', alignItems: 'center', gap: Theme.spacing.md, paddingHorizontal: Theme.spacing.md, paddingTop: Theme.spacing.md, backgroundColor: Theme.colors.overlay, borderWidth: 1, borderColor: Theme.colors.strokeStrong, borderRadius: Theme.radii.xl, ...Theme.shadows.card },
+  sessionDockCopy: { flex: 1, minWidth: 0 },
+  sessionDockStatus: { color: Theme.colors.textSecondary, fontFamily: Theme.typography.families.interfaceSemiBold, ...Theme.typography.label, textTransform: 'uppercase' },
+  sessionDockTime: { marginTop: 2, color: Theme.colors.textPrimary, fontFamily: Theme.typography.families.interfaceSemiBold, fontSize: 18, lineHeight: 23 },
+  sessionDockActions: { flexDirection: 'row', alignItems: 'center', gap: Theme.spacing.sm, flexShrink: 0 },
+  sessionDockPrimary: { minHeight: 44, minWidth: 96, alignItems: 'center', justifyContent: 'center', paddingHorizontal: Theme.spacing.md, borderRadius: Theme.radii.md, backgroundColor: Theme.colors.accentInteractive },
+  sessionDockPrimaryPressed: { backgroundColor: Theme.colors.accentPressed, transform: [{ scale: Theme.motion.pressScale }] },
+  sessionDockPrimaryText: { color: Theme.colors.background, fontFamily: Theme.typography.families.interfaceSemiBold, ...Theme.typography.button },
+  sessionDockSecondary: { minHeight: 44, minWidth: 88, alignItems: 'center', justifyContent: 'center', paddingHorizontal: Theme.spacing.md, borderWidth: 1, borderColor: Theme.colors.strokeStrong, borderRadius: Theme.radii.md, backgroundColor: Theme.colors.surfaceElevated },
+  sessionDockSecondaryPressed: { backgroundColor: Theme.colors.surfacePressed, borderColor: Theme.colors.accentStroke },
+  sessionDockSecondaryText: { color: Theme.colors.accentBright, fontFamily: Theme.typography.families.interfaceSemiBold, ...Theme.typography.button },
 });
