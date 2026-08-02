@@ -2,7 +2,7 @@
 
 ## Estado actual
 
-INT-DEV-001 está en ejecución sobre `integration/dev-next`.
+INT-DEV-001 quedó integrado y validado físicamente en Dev con resultado mixto.
 
 Resultado implementado:
 
@@ -27,30 +27,56 @@ Validación automática integrada:
 - `git diff --check`: aprobado.
 - Autolinking Android detecta `expo-isbn-ocr`.
 
+Validación física WP-12J en Dev:
+
+- Package validado: `com.elpidioluna.mibiblioteca.dev`.
+- Dev abrió correctamente.
+- Biblioteca cargó 23 libros sin error fatal de SQLite.
+- No se generó ni instaló APK durante WP-12J.
+- Producción, Preview y Scanner Test no fueron abiertas ni modificadas.
+- Libro sintético `PRUEBA VISUAL WP-12J` creado, usado y eliminado por UI.
+- Sesión de prueba creada, pausada, reanudada, detenida y descartada sin guardar tiempo falso.
+
 Estado de IDs:
 
-- `ENV-DEV-001`: implementado y probado automáticamente; pendiente de comprobar arranque real de Dev.
-- `SCANNER-001`: OCR implementado; pendiente de validación física.
-- `UX-003`: implementado, pendiente de validación física.
-- `UI-005`: implementado/consolidado, pendiente de validación física.
+- `ENV-DEV-001`: resuelto y validado en Dev.
+- `SCANNER-001`: implementado pero pendiente de ajustes; no cerrado.
+- `UX-003`: resuelto funcionalmente; pendiente de ajuste visual de ubicación y jerarquía.
+- `UI-005`: no cerrado; funcionalmente mejorado pero pendiente de ajuste visual.
+
+Hallazgos físicos WP-12J:
+
+- `Iniciar sesión de lectura` funciona, pero queda demasiado abajo y no aparece en el primer viewport del detalle.
+- `Ver centro de lectura` se entiende correctamente como acción secundaria y solo hace scroll.
+- El controlador activo/pausado funciona, pero el controlador activo sigue siendo alto, dominante y transparente.
+- El controlador se superpone visualmente al contenido; se ven tarjetas y textos por detrás.
+- El teclado se comportó de forma aceptable.
+- En scanner, barcode leyó correctamente 3 de 4 libros.
+- El caso crítico `Cómo ser un estoico` siguió detectando ISBN incorrectos.
+- OCR local falló en los casos observados y no corrigió el ISBN impreso.
+- No hubo búsqueda automática ni guardado sin autorización.
+- La comparación barcode/OCR y la discrepancia no fueron claras para el usuario.
+- `Corregir manualmente` queda casi debajo del menú inferior después de escanear.
 
 Variantes protegidas:
 
 | Variante | Package | Estado |
 |---|---|---|
 | Producción | `com.elpidioluna.mibiblioteca` | no abierta ni modificada |
-| Dev | `com.elpidioluna.mibiblioteca.dev` | pendiente de APK integrada y comprobación de arranque |
+| Dev | `com.elpidioluna.mibiblioteca.dev` | validada físicamente en WP-12J |
 | Preview/Prueba | `com.elpidioluna.mibiblioteca.preview` | no abierta ni modificada |
 | Scanner Test | `com.elpidioluna.mibiblioteca.scannertest` | no abierta ni modificada |
 
 ## Próximo paso recomendado
 
-Completar FASE C de INT-DEV-001:
+Crear un paquete único de ajuste visual/UX sobre `integration/dev-next`:
 
-1. Generar una única APK Dev desde un worktree temporal limpio.
-2. Verificar package `com.elpidioluna.mibiblioteca.dev`, versionado y firma.
-3. Instalar únicamente Dev con `adb install -r`.
-4. Abrir exclusivamente Dev y confirmar que SQLite inicializa.
-5. Solicitar validación manual del usuario para WP-12 y OCR físico.
+1. Subir o duplicar la acción `Iniciar sesión de lectura` para que sea visible antes.
+2. Renombrar `Lectura activa` cuando no hay sesión a `Sesión de lectura` o equivalente.
+3. Hacer opaco el controlador inferior.
+4. Reducir altura del controlador y compactar estado/cronómetro.
+5. Corregir la posición de botones del scanner posteriores al escaneo, especialmente `Corregir manualmente`.
+6. Reforzar la comunicación de discrepancia barcode/OCR.
+7. Evitar que `Buscar este ISBN` quede como acción dominante cuando OCR falla y el scanner detecta una lectura dudosa.
 
-No actualizar Preview ni Producción hasta completar una validación física exitosa en Dev.
+No actualizar Preview ni Producción hasta completar este ajuste y repetir validación física en Dev.

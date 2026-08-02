@@ -2,7 +2,7 @@
 
 ## ENV-DEV-001 — Base sintética Dev bloqueada por UUID inválidos de sesiones
 
-Estado: implementado y probado automáticamente; pendiente de comprobar arranque real de Dev.
+Estado: resuelto y validado en Dev.
 
 Evidencia:
 
@@ -14,10 +14,11 @@ Evidencia:
 - Producción, Preview y Scanner Test conservan el bloqueo seguro ante bases incompatibles.
 - Pruebas dirigidas: `database.test.js` y `reading-sessions.test.js` aprobadas.
 - Suite integrada posterior: 19 suites y 310 tests aprobados.
+- Validación física WP-12J: Dev abrió correctamente con `com.elpidioluna.mibiblioteca.dev` y Biblioteca cargó 23 libros sin error fatal de SQLite.
 
 ## SCANNER-001 — El decoder de cámara podía devolver un ISBN válido pero incorrecto
 
-Estado: OCR implementado; pendiente de validación física.
+Estado: implementado pero pendiente de ajustes.
 
 Evidencia:
 
@@ -34,9 +35,15 @@ Evidencia:
 
 Pendiente físico:
 
-- Probar `Cómo ser un estoico` con ISBN impreso `9789878318424`.
-- Probar al menos tres libros físicos adicionales.
-- Validar coincidencia, discrepancia, reescaneo, entrada manual y ausencia de consulta automática.
+- Validación física WP-12J ejecutada en Dev con cuatro libros reales.
+- Barcode correcto en 3 de 4 libros: `9789874863331`, `9789871093175`, `9789807716284`.
+- Caso crítico `Cómo ser un estoico` con ISBN impreso `9789878318424` siguió detectando ISBN incorrectos (`9788879532136` y `9788479532536`).
+- OCR local falló en los casos observados y no corrigió el ISBN impreso.
+- La búsqueda bibliográfica no se disparó automáticamente.
+- El flujo permitió reescaneo e ingreso manual.
+- El usuario evaluó el scanner como usable “al 80%”, pero no cerrado porque “tendria que poder detectar todos los libros”.
+- La comparación barcode/OCR y la discrepancia no fueron suficientemente claras para el usuario.
+- Problema UX confirmado: después de escanear el layout queda descuadrado y `Corregir manualmente` queda casi debajo del menú inferior.
 
 ## BUG-005 — La pausa y reanudación no estaban disponibles claramente durante una sesión activa
 
@@ -62,7 +69,7 @@ Evidencia:
 
 ## UX-003 — La acción principal del detalle no coincidía con la acción real
 
-Estado: implementado en WP-12; pendiente de validación física.
+Estado: resuelto funcionalmente; pendiente de ajuste visual de ubicación y jerarquía.
 
 Evidencia:
 
@@ -80,10 +87,13 @@ Evidencia:
 - Lint: aprobado.
 - Typecheck: aprobado con alcance limitado para `.js`.
 - `git diff --check`: aprobado.
+- Validación física WP-12J en Dev: `Ver centro de lectura` solo hizo scroll y `Iniciar sesión de lectura` inició una sesión real.
+- Observación del usuario: la acción es clara al llegar a Progreso, pero sigue demasiado abajo y no tiene suficiente visibilidad inmediata al abrir el detalle.
+- Ajuste pendiente: revisar ubicación de `Iniciar sesión de lectura` y renombrar `Lectura activa` cuando no hay sesión a `Sesión de lectura` o equivalente.
 
 ## UI-005 — La barra fija inferior dominaba y podía tapar contenido
 
-Estado: implementado en WP-12 y consolidado en WP-12H; pendiente de validación física.
+Estado: no cerrado; funcionalmente mejorado pero pendiente de ajuste visual.
 
 Evidencia:
 
@@ -97,7 +107,11 @@ Evidencia:
 - La compensación inferior ya no usa el fijo `128`; usa altura medida por `onLayout`.
 - El safe area se aplica dentro del controlador compacto y no se suma dos veces manualmente al contenido.
 - Las acciones táctiles mantienen tamaño mínimo de 44 px.
-- Falta validación física en Dev para confirmar contenido largo, teclado real, fontScale y sensación táctil.
+- Validación física WP-12J en Dev: la barra antigua fue eliminada y el controlador activo/pausado funciona.
+- Problema confirmado por el usuario: el controlador activo sigue siendo alto, dominante y transparente; se superpone visualmente al contenido y deja ver tarjetas/textos por detrás.
+- Sin sesión no se observó hueco inferior exagerado.
+- El teclado se comportó de forma aceptable.
+- Ajuste pendiente: fondo opaco, menor altura, estado/cronómetro más compactos y validación visual del estado pausado.
 
 ## ARCH-001 — Estado visual de sesión duplicado entre detalle y Centro de lectura
 
@@ -134,12 +148,11 @@ Evidencia:
 
 ## Próximo paquete
 
-WP-12A — Build e instalación controlada exclusivamente en Dev para validación funcional y visual en dispositivo.
+WP-12K — Ajuste visual único posterior a validación Dev.
 
 Condiciones:
 
-- Dev es la única variante autorizada.
-- Preview, Producción y Scanner Test no están autorizadas.
-- Verificar package `com.elpidioluna.mibiblioteca.dev` antes de instalar.
-- No reutilizar el `android/` de Scanner Test sin regeneración o aislamiento explícito.
-- No instalar nada sin checkpoint humano previo.
+- Partir de `integration/dev-next`.
+- No cerrar `SCANNER-001` hasta repetir validación física.
+- Corregir jerarquía de `Iniciar sesión de lectura`, controlador inferior y layout posterior al escaneo.
+- Mantener Producción, Preview y Scanner Test protegidas.
