@@ -10,6 +10,9 @@ Decisiones registradas en WP-11:
 - Detener puede ejecutarse tanto desde una sesión activa como desde una sesión pausada.
 - Una sesión pausada debe sobrevivir al cierre y reapertura de la app.
 
-Nota:
+Validación física:
 
-- La supervivencia tras cierre/reapertura queda como criterio obligatorio pendiente de confirmación física para cerrar completamente `BUG-005`.
+- La sesión pausada sobrevivió a `force-stop` y reapertura de Preview.
+- El tiempo efectivo se conservó en `09:14` antes y después de la recuperación.
+- Al reanudar, la misma sesión avanzó hasta `09:21`.
+- El descarte eliminó el cronómetro de prueba sin modificar progreso ni registrar datos falsos.

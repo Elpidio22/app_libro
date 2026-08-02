@@ -4,9 +4,9 @@ Fecha: 2026-08-01
 
 ## Estado
 
-Completado con validación automatizada y validación física parcial en Preview.
+Completado con validación automatizada y validación física completa en Preview.
 
-`BUG-005` no se marca como resuelto total todavía porque no fue confirmada explícitamente la prueba de cerrar y reabrir la aplicación conservando una sesión pausada con el mismo tiempo.
+`BUG-005` queda resuelto en WP-11: se confirmó que una sesión pausada sobrevive al cierre y reapertura de la aplicación conservando el mismo tiempo efectivo.
 
 ## BUG-005
 
@@ -16,7 +16,7 @@ BUG-005 — La pausa y reanudación no estaban disponibles claramente durante un
 
 Estado final:
 
-Validado físicamente en Preview para pausa, reanudación, detención y descarte de sesión de prueba. Pendiente de cierre total hasta verificar recuperación tras cierre/reapertura de la app.
+Resuelto en WP-11.
 
 ## Rama y base
 
@@ -52,7 +52,7 @@ Archivo principal:
 Cambios realizados:
 
 - Se agregó formato de cronómetro `HH:MM:SS` / `MM:SS` para la sesión activa o pausada.
-- La acción anterior `DETENER SESION` dejó de pausar y abrir cierre en una sola operación implícita.
+- La acción anterior `DETENER SESIÓN` dejó de pausar y abrir cierre en una sola operación implícita.
 - Una sesión activa muestra acciones separadas:
   - `PAUSAR`;
   - `DETENER SESIÓN`.
@@ -111,7 +111,7 @@ Whitespace:
 - `git diff --check`
   - Resultado: aprobado.
 
-## Validación física en Preview
+## Validación física completa en Preview
 
 Variante actualizada:
 
@@ -124,15 +124,22 @@ Evidencia incorporada:
 - Preview fue actualizada en sitio sin desinstalar.
 - SQLite, preferencias y portadas se conservaron.
 - Producción y Dev no fueron abiertas ni modificadas.
-- El botón `PAUSAR` aparece durante una sesión activa.
-- Pausar congela el cronómetro.
-- Reanudar continúa la misma sesión.
-- Detener abre el flujo de cierre existente.
-- La sesión de prueba pudo descartarse sin guardar datos falsos.
-
-Evidencia pendiente:
-
-- Cerrar y reabrir la aplicación conservando la sesión pausada y el mismo tiempo.
+- Se creó un libro sintético temporal: `PRUEBA WP-11B RECUPERACION`.
+- El botón `PAUSAR` apareció durante una sesión activa.
+- Pausar congeló el cronómetro.
+- Tiempo al pausar: `09:14`.
+- Tras 10 segundos en pausa, el tiempo siguió en `09:14`.
+- Se ejecutó `am force-stop` sobre Preview.
+- Tras esperar 15 segundos y reabrir Preview, la sesión pausada fue recuperada.
+- Tiempo recuperado tras cierre/reapertura: `09:14`.
+- Tras otros 10 segundos en pausa recuperada, el tiempo siguió en `09:14`.
+- `REANUDAR` continuó la misma sesión.
+- Después de reanudar, el tiempo avanzó de `09:14` a `09:21`.
+- `DETENER SESIÓN` abrió el flujo de cierre existente.
+- La sesión de prueba fue descartada sin guardar datos falsos.
+- El progreso del libro sintético permaneció en `0 / 100 páginas`.
+- El bloque de sesión volvió a `INICIAR SESIÓN`.
+- El libro sintético creado para la prueba fue eliminado por UI segura con confirmación explícita del título.
 
 ## Archivos modificados
 
@@ -140,6 +147,9 @@ Evidencia pendiente:
 - `__tests__/reading-sessions.test.js`
 - `__tests__/book-reading-center-lifecycle.test.js`
 - `docs/audits/WP-11_SESSION_PAUSE_RESUME_REPORT.md`
+- `03_BACKLOG_MAESTRO.md`
+- `04_DECISIONES_PRODUCTO.md`
+- `07_ESTADO_ACTUAL_Y_PROXIMO_PASO.md`
 
 ## Alcance no modificado
 
@@ -160,7 +170,8 @@ No se modificó:
 
 - Funcional: `1448b2f fix: permitir pausar y reanudar sesiones de lectura`
 - Documental previo: `4e3bdc2 docs: registrar resultado de WP-11`
-- Cierre físico documental: pendiente al momento de redactar este reporte.
+- Documental de validación física previa: `2004e4b docs: cerrar validación física de WP-11`
+- Cierre físico completo: `docs: cerrar WP-11 tras validación física completa`
 
 ## Próximo paso
 

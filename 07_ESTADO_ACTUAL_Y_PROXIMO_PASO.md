@@ -2,7 +2,7 @@
 
 ## Estado actual
 
-WP-11 fue implementado y validado físicamente de forma parcial en Preview.
+WP-11 fue implementado y validado físicamente de forma completa en Preview.
 
 Rama:
 
@@ -12,6 +12,7 @@ Commits relevantes:
 
 - `1448b2f fix: permitir pausar y reanudar sesiones de lectura`
 - `4e3bdc2 docs: registrar resultado de WP-11`
+- `2004e4b docs: cerrar validación física de WP-11`
 
 Validaciones automatizadas:
 
@@ -26,12 +27,14 @@ Validación física en Preview:
 - SQLite, preferencias y portadas se conservaron.
 - El botón `PAUSAR` aparece durante una sesión activa.
 - Pausar congela el cronómetro.
+- Cerrar y reabrir la app conserva la sesión pausada y el mismo tiempo.
 - Reanudar continúa la misma sesión.
 - Detener abre el flujo de cierre existente.
 - La sesión de prueba pudo descartarse sin guardar datos falsos.
+- El libro sintético utilizado para la prueba fue eliminado por UI segura.
 - Producción y Dev no fueron abiertas ni modificadas.
 
-`BUG-005` queda validado físicamente de forma parcial. No debe marcarse como resuelto total hasta confirmar que cerrar y reabrir la app conserva la sesión pausada y el mismo tiempo.
+`BUG-005` queda resuelto en WP-11.
 
 ## Próximo paso
 
