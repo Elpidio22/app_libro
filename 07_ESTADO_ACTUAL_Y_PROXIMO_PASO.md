@@ -2,23 +2,19 @@
 
 ## Estado actual
 
-WP-12A1 fue completado.
+WP-12A2 fue detenido durante la validación física en Dev.
 
 Resultado:
 
-- APK Dev generada y verificada.
-- APK no instalada.
-- Clasificación: `APTO PARA WP-12A2`.
+- APK Dev de WP-12A1 instalada correctamente en sitio.
+- Dev abrió como package correcto.
+- La validación funcional/visual no pudo continuar porque SQLite bloqueó el arranque con datos instalados incompatibles.
 
 Rama:
 
-- `build/wp-12a1-dev-artifact`
+- `test/wp-12a2-dev-device-validation`
 
-SHA fuente:
-
-- `148e165c0080a454c68914d9f25c6be452830aa8`
-
-Artefacto:
+APK utilizada:
 
 - Ruta: `E:\Temp\wp-12a1-dev-build\artifacts\mi-biblioteca-dev-wp12a1-148e165.apk`
 - SHA-256: `667A978372C3114DE54B5A890CFEEFD02AD1AA9FA466EEFD9048C7AF70473A5B`
@@ -26,61 +22,63 @@ Artefacto:
 - Nombre visible: `Mi Biblioteca Dev`
 - versionCode: `1`
 - versionName: `1.0.0`
-- minSdkVersion: `24`
-- targetSdkVersion: `36`
 - Firma SHA-256: `fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c`
 
-Validaciones:
+Instalación:
 
-- Suite completa: 16 suites y 277 tests aprobados.
-- Lint: aprobado.
-- TypeScript: `npx tsc --noEmit` aprobado; los archivos `.js` no quedan completamente cubiertos por el alcance actual de `tsconfig.json`.
-- `git diff --check`: aprobado.
-- `apksigner verify`: aprobado.
-
-Compatibilidad con Dev instalada:
-
-- Package instalado: `com.elpidioluna.mibiblioteca.dev`
-- versionCode instalado: `1`
-- versionName instalado: `1.0.0`
-- Firma instalada: `fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c`
-- Resultado: package y firma compatibles; no es downgrade.
-
-Seguridad:
-
-- No se instaló el APK.
-- No se abrió ninguna variante.
-- No se accedió a SQLite, preferencias ni portadas.
+- Comando: `adb -s 115272548R007454 install -r "E:\Temp\wp-12a1-dev-build\artifacts\mi-biblioteca-dev-wp12a1-148e165.apk"`
+- Resultado: `Performing Streamed Install` / `Success`
+- `firstInstallTime` Dev antes/después: `2026-07-15 00:19:57` / `2026-07-15 00:19:57`
+- `lastUpdateTime` Dev antes/después: `2026-07-15 03:08:14` / `2026-08-01 23:54:36`
+- No se usó `-d`.
+- No se desinstaló.
 - No se ejecutó `pm clear`.
-- No se desinstaló ninguna app.
-- Producción, Preview y Scanner Test permanecen bloqueadas.
-- El APK está fuera del repositorio y no fue añadido a Git.
 
-## Variantes
+Bloqueo:
 
-| Variante | Nombre visible | Package | Estado |
-|---|---|---|---|
-| Producción | `Mi Biblioteca` | `com.elpidioluna.mibiblioteca` | bloqueada |
-| Dev | `Mi Biblioteca Dev` | `com.elpidioluna.mibiblioteca.dev` | único destino posible de WP-12A2 |
-| Preview/Prueba | `Mi Biblioteca Prueba` | `com.elpidioluna.mibiblioteca.preview` | bloqueada |
-| Scanner Test | `Mi Biblioteca Scanner Test` | `com.elpidioluna.mibiblioteca.scannertest` | bloqueada |
-
-## Próximo paso
-
-WP-12A2 — Instalación controlada exclusivamente de Dev.
-
-Comando candidato, solo con autorización explícita:
-
-```bash
-adb install -r "E:\Temp\wp-12a1-dev-build\artifacts\mi-biblioteca-dev-wp12a1-148e165.apk"
+```text
+La biblioteca permanece sellada
+SQLite no pudo inicializar la biblioteca: La base contiene sesiones con identificadores inválidos. No se aplicó la migración del esquema.
 ```
 
-Condiciones:
+Evidencia externa:
 
-- no usar `-d`;
-- no desinstalar;
-- no ejecutar `pm clear`;
-- no abrir ni modificar Producción, Preview o Scanner Test;
-- validar en Dev la ficha premium, valoración, acción principal, controlador compacto, pausa, reanudación, detención, teclado y contenido largo.
+- `E:\Temp\wp-12a2-dev-validation\screenshots\dev-sqlite-init-blocker.png`
 
-No marcar todavía `UX-003` ni `UI-005` como validados físicamente.
+Estado de validación:
+
+- No se creó libro sintético.
+- No se inició sesión sintética.
+- No se modificaron datos reales por UI.
+- No se pudo validar `Iniciar sesión de lectura`.
+- No se pudo validar `Ver centro de lectura`.
+- No se pudo validar controlador compacto.
+- No se pudo validar pausa/reanudación/detención.
+- No se pudo validar teclado, safe area ni contenido inferior.
+- No se solicitó confirmación visual final del usuario.
+
+IDs:
+
+- `UX-003`: implementado, pendiente de validación física.
+- `UI-005`: implementado/consolidado, pendiente de validación física.
+
+Variantes:
+
+| Variante | Package | Estado WP-12A2 |
+|---|---|---|
+| Producción | `com.elpidioluna.mibiblioteca` | no abierta ni modificada |
+| Dev | `com.elpidioluna.mibiblioteca.dev` | actualizada en sitio; bloqueada por SQLite al abrir |
+| Preview/Prueba | `com.elpidioluna.mibiblioteca.preview` | no abierta ni modificada |
+| Scanner Test | `com.elpidioluna.mibiblioteca.scannertest` | no abierta ni modificada |
+
+## Próximo paso recomendado
+
+Crear un paquete específico para preparar una Dev validable antes de repetir WP-12A2.
+
+Opciones a decidir explícitamente:
+
+1. Si los datos de Dev son descartables, autorizar una limpieza controlada de Dev y repetir la validación con datos sintéticos.
+2. Si los datos de Dev deben preservarse, crear un paquete de recuperación/exportación compatible antes de limpiar o migrar.
+3. Si se prefiere aislar más, crear una variante temporal nueva dedicada a validación visual sin tocar Dev.
+
+No actualizar Preview ni Producción hasta completar una validación física exitosa.
