@@ -1,32 +1,20 @@
-import {
-  forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState,
-} from 'react';
+import { useState } from 'react';
 import {
   Alert, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import {
   actualizarLibro,
   agregarSesionManual,
-  completarSesionDespues,
-  descartarSesionActiva,
   editarSesionLectura,
   eliminarSesionLectura,
-  guardarSesionActiva,
-  guardarSesionActivaConDuracionCorregida,
-  iniciarSesionLectura,
-  obtenerSesionActiva,
-  obtenerSesionesDeLibro,
-  pausarSesionLectura,
-  reanudarSesionLectura,
 } from '../database';
 import {
-  elapsedSessionSeconds,
   isLongSessionDuration,
   LONG_ACTIVE_SESSION_MESSAGE,
   MAX_SESSION_SECONDS,
   readingCalendarDays,
-  validateDurationSeconds,
 } from '../services/readingSessionService';
+import { formatSessionTimer } from '../hooks/useReadingSessionController';
 import { Theme } from '../constants/theme';
 import { PremiumCard } from './PremiumUI';
 
@@ -41,18 +29,6 @@ function duration(seconds) {
   if (seconds == null) return 'Sin datos';
   const minutes = Math.max(1, Math.round(Number(seconds) / 60));
   return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60 ? `${minutes % 60} min` : ''}`.trim();
-}
-
-function timerDuration(seconds) {
-  if (seconds == null) return '00:00';
-  const safeSeconds = Math.max(0, Math.floor(Number(seconds) || 0));
-  const hours = Math.floor(safeSeconds / 3600);
-  const minutes = Math.floor((safeSeconds % 3600) / 60);
-  const rest = safeSeconds % 60;
-  if (hours > 0) {
-    return `${hours}:${String(minutes).padStart(2, '0')}:${String(rest).padStart(2, '0')}`;
-  }
-  return `${String(minutes).padStart(2, '0')}:${String(rest).padStart(2, '0')}`;
 }
 
 function dateLabel(value) {
@@ -94,84 +70,35 @@ function Metric({ label, value }) {
   return <View style={styles.metric}><Text style={styles.metricValue}>{value}</Text><Text style={styles.metricLabel}>{label}</Text></View>;
 }
 
-function BookReadingCenter({ book, onReload, onSessionStateChange }, ref) {
+export default function BookReadingCenter({ book, sessionController }) {
   const [tab, setTab] = useState('Resumen');
-  const [sessions, setSessions] = useState([]);
-  const [active, setActive] = useState(null);
-  const [elapsed, setElapsed] = useState(0);
-  const [busy, setBusy] = useState(false);
-  const busyRef = useRef(false);
-  const [closeVisible, setCloseVisible] = useState(false);
   const [manualVisible, setManualVisible] = useState(false);
   const [editSession, setEditSession] = useState(null);
   const [datesVisible, setDatesVisible] = useState(false);
-  const [finalPage, setFinalPage] = useState(String(book.pagina_actual ?? 0));
-  const [sessionNote, setSessionNote] = useState('');
-  const [recoveryDuration, setRecoveryDuration] = useState('');
   const [form, setForm] = useState({});
-  const mountedRef = useRef(false);
-  const loadGenerationRef = useRef(0);
-
-  const load = useCallback(async () => {
-    const loadId = loadGenerationRef.current + 1;
-    loadGenerationRef.current = loadId;
-    const bookUuid = book.uuid;
-    let history;
-    let current;
-    try {
-      [history, current] = await Promise.all([
-        obtenerSesionesDeLibro(bookUuid),
-        obtenerSesionActiva(bookUuid),
-      ]);
-    } catch (error) {
-      if (!mountedRef.current || loadGenerationRef.current !== loadId || book.uuid !== bookUuid) return false;
-      throw error;
-    }
-    if (!mountedRef.current || loadGenerationRef.current !== loadId || book.uuid !== bookUuid) return false;
-    setSessions(history);
-    setActive(current);
-    setElapsed(current ? elapsedSessionSeconds(current) : 0);
-    return true;
-  }, [book.uuid]);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      loadGenerationRef.current += 1;
-      busyRef.current = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    load().catch((error) => {
-      if (mountedRef.current) console.error(error);
-    });
-  }, [load]);
-  useEffect(() => {
-    if (!active || active.pausada_en) return undefined;
-    const timer = setInterval(() => {
-      if (mountedRef.current) setElapsed(elapsedSessionSeconds(active));
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [active]);
-
-  async function locked(action, { reloadParent = true } = {}) {
-    if (busyRef.current) return;
-    busyRef.current = true;
-    setBusy(true);
-    try {
-      await action();
-      if (!mountedRef.current) return;
-      const loaded = await load();
-      if (loaded && reloadParent && mountedRef.current) await onReload?.();
-    } catch (error) {
-      if (mountedRef.current) Alert.alert('No se pudo completar la acción', error.message);
-    } finally {
-      busyRef.current = false;
-      if (mountedRef.current) setBusy(false);
-    }
-  }
+  const {
+    sessions,
+    active,
+    busy,
+    elapsed,
+    closeVisible,
+    finalPage,
+    sessionNote,
+    recoveryDuration,
+    setFinalPage,
+    setSessionNote,
+    setRecoveryDuration,
+    runAction,
+    start,
+    pause,
+    resume,
+    requestStop,
+    saveActive,
+    continueFromClose,
+    completeLater,
+    discardActive,
+    closeStopDialog,
+  } = sessionController;
 
   const completed = sessions.filter((item) => item.estado === 'completada');
   const timed = sessions.filter((item) => item.estado !== 'activa' && Number(item.duracion_segundos) > 0);
@@ -197,18 +124,6 @@ function BookReadingCenter({ book, onReload, onSessionStateChange }, ref) {
   const calendarDays = book.fecha_inicio_lectura
     ? readingCalendarDays(book.fecha_inicio_lectura, book.estado === 'terminado' ? book.fecha_fin : today())
     : null;
-  const sessionState = {
-    active,
-    busy,
-    elapsed,
-    elapsedLabel: timerDuration(elapsed),
-    isPaused: Boolean(active?.pausada_en),
-  };
-
-  function startReadingSession() {
-    locked(() => iniciarSesionLectura(book.uuid, Number(book.pagina_actual)));
-  }
-
   function openManual() {
     setForm({
       fecha: today(), hora: localTime(), duracion: '',
@@ -228,92 +143,8 @@ function BookReadingCenter({ book, onReload, onSessionStateChange }, ref) {
     setEditSession(item);
   }
 
-  function openCloseSession(seconds = elapsed) {
-    setElapsed(Math.max(0, Number(seconds) || 0));
-    setFinalPage(String(book.pagina_actual));
-    setSessionNote('');
-    setRecoveryDuration('');
-    setCloseVisible(true);
-  }
-
-  function parseRecoveryDurationSeconds() {
-    const raw = String(recoveryDuration || '').trim();
-    if (!/^\d+$/.test(raw)) throw new Error('La duraciÃ³n debe ser mayor que cero y no superar las 12 horas.');
-    return validateDurationSeconds(Number(raw) * 60);
-  }
-
-  function pauseActiveSession() {
-    locked(async () => {
-      const paused = await pausarSesionLectura(book.uuid);
-      setActive(paused);
-      setElapsed(elapsedSessionSeconds(paused));
-    }, { reloadParent: false });
-  }
-
-  function resumeActiveSession() {
-    locked(async () => {
-      const resumed = await reanudarSesionLectura(book.uuid);
-      if (resumed) {
-        setActive(resumed);
-        setElapsed(elapsedSessionSeconds(resumed));
-      }
-    }, { reloadParent: false });
-  }
-
-  function openStopActiveSession() {
-    locked(async () => {
-      const seconds = elapsedSessionSeconds(active);
-      if (isLongSessionDuration(seconds)) {
-        openCloseSession(seconds);
-        return;
-      }
-      if (active?.pausada_en) {
-        openCloseSession(active.duracion_acumulada_segundos);
-        return;
-      }
-      const paused = await pausarSesionLectura(book.uuid);
-      setActive(paused);
-      setElapsed(elapsedSessionSeconds(paused));
-      openCloseSession(paused.duracion_acumulada_segundos);
-    }, { reloadParent: false });
-  }
-
-  function saveActiveSession() {
-    const requiresRecovery = isLongSessionDuration(elapsed);
-    let correctedDuration = null;
-    if (requiresRecovery) {
-      try {
-        correctedDuration = parseRecoveryDurationSeconds();
-      } catch (error) {
-        Alert.alert('DuraciÃ³n invÃ¡lida', error.message);
-        return;
-      }
-    }
-    locked(async () => {
-      if (requiresRecovery) {
-        await guardarSesionActivaConDuracionCorregida(book.uuid, Number(finalPage), correctedDuration, sessionNote);
-      } else {
-        await guardarSesionActiva(book.uuid, Number(finalPage), sessionNote);
-      }
-      setCloseVisible(false);
-      setRecoveryDuration('');
-    });
-  }
-
-  function continueReadingFromClose() {
-    if (!active?.pausada_en) {
-      setCloseVisible(false);
-      return;
-    }
-    locked(async () => {
-      await reanudarSesionLectura(book.uuid);
-      setCloseVisible(false);
-      setRecoveryDuration('');
-    });
-  }
-
   function persistManual(updateStart) {
-    locked(async () => {
+    runAction(async () => {
         await agregarSesionManual(book.uuid, {
           fecha: form.fecha, hora: form.hora, duracionSegundos: Number(form.duracion) * 60,
           paginaInicio: Number(form.inicio), paginaFinal: Number(form.fin),
@@ -337,7 +168,7 @@ function BookReadingCenter({ book, onReload, onSessionStateChange }, ref) {
   }
 
   function saveEdited() {
-    locked(async () => {
+    runAction(async () => {
       await editarSesionLectura(editSession.id, {
         fecha: form.fecha, hora: form.hora, duracionSegundos: form.duracionEditada ? Number(form.duracion) * 60 : undefined,
         paginaInicio: form.inicio === '' ? null : Number(form.inicio),
@@ -351,7 +182,7 @@ function BookReadingCenter({ book, onReload, onSessionStateChange }, ref) {
   function confirmDelete(item) {
     Alert.alert('Eliminar sesión', 'La sesión dejará de participar en las estadísticas. El progreso actual no se reducirá automáticamente.', [
       { text: 'Cancelar', style: 'cancel' },
-      { text: 'Eliminar', style: 'destructive', onPress: () => locked(() => eliminarSesionLectura(item.id)) },
+      { text: 'Eliminar', style: 'destructive', onPress: () => runAction(() => eliminarSesionLectura(item.id)) },
     ]);
   }
 
@@ -364,10 +195,7 @@ function BookReadingCenter({ book, onReload, onSessionStateChange }, ref) {
         {
           text: 'Descartar',
           style: 'destructive',
-          onPress: () => locked(async () => {
-            await descartarSesionActiva(book.uuid);
-            setCloseVisible(false);
-          }),
+          onPress: discardActive,
         },
       ]
     );
@@ -379,7 +207,7 @@ function BookReadingCenter({ book, onReload, onSessionStateChange }, ref) {
   }
 
   function saveDates() {
-    locked(async () => {
+    runAction(async () => {
       await actualizarLibro(book.id, {
         fecha_inicio_lectura: form.inicioLectura || null,
         fecha_fin: form.finLectura || null,
@@ -388,18 +216,6 @@ function BookReadingCenter({ book, onReload, onSessionStateChange }, ref) {
       setDatesVisible(false);
     });
   }
-
-  useEffect(() => {
-    onSessionStateChange?.(sessionState);
-  }, [onSessionStateChange, sessionState.active, sessionState.busy, sessionState.elapsed, sessionState.elapsedLabel, sessionState.isPaused]);
-
-  useImperativeHandle(ref, () => ({
-    getSessionState: () => sessionState,
-    startSession: startReadingSession,
-    pauseSession: pauseActiveSession,
-    resumeSession: resumeActiveSession,
-    stopSession: openStopActiveSession,
-  }));
 
   return (
     <View style={styles.root}>
@@ -441,8 +257,8 @@ function BookReadingCenter({ book, onReload, onSessionStateChange }, ref) {
             <Text style={styles.sectionTitle}>{active ? 'Sesión recuperada' : 'Sesión de lectura'}</Text>
             {active ? (
               <>
-                <Text style={styles.timer} accessibilityLabel={`Tiempo de lectura ${timerDuration(elapsed)}`}>
-                  {timerDuration(elapsed)}
+                <Text style={styles.timer} accessibilityLabel={`Tiempo de lectura ${formatSessionTimer(elapsed)}`}>
+                  {formatSessionTimer(elapsed)}
                 </Text>
                 {active.pausada_en ? <Text style={styles.pausedLabel}>SESIÓN PAUSADA</Text> : null}
               </>
@@ -454,7 +270,7 @@ function BookReadingCenter({ book, onReload, onSessionStateChange }, ref) {
                   accessibilityLabel="Iniciar sesión de lectura"
                   accessibilityState={{ disabled: busy }}
                   disabled={busy}
-                  onPress={startReadingSession}
+                  onPress={start}
                   style={[styles.primaryButton, busy && styles.disabledButton]}
                 >
                   <Text style={styles.primaryButtonText}>INICIAR SESIÓN</Text>
@@ -466,7 +282,7 @@ function BookReadingCenter({ book, onReload, onSessionStateChange }, ref) {
                     accessibilityLabel="Reanudar sesión de lectura pausada"
                     accessibilityState={{ disabled: busy }}
                     disabled={busy}
-                    onPress={resumeActiveSession}
+                    onPress={resume}
                     style={[styles.primaryButton, busy && styles.disabledButton]}
                   >
                     <Text style={styles.primaryButtonText}>REANUDAR</Text>
@@ -476,7 +292,7 @@ function BookReadingCenter({ book, onReload, onSessionStateChange }, ref) {
                     accessibilityLabel="Detener sesión de lectura pausada"
                     accessibilityState={{ disabled: busy }}
                     disabled={busy}
-                    onPress={openStopActiveSession}
+                    onPress={requestStop}
                     style={[styles.secondaryButton, busy && styles.disabledButton]}
                   >
                     <Text style={styles.secondaryButtonText}>DETENER SESIÓN</Text>
@@ -489,7 +305,7 @@ function BookReadingCenter({ book, onReload, onSessionStateChange }, ref) {
                     accessibilityLabel="Pausar sesión de lectura"
                     accessibilityState={{ disabled: busy }}
                     disabled={busy}
-                    onPress={pauseActiveSession}
+                    onPress={pause}
                     style={[styles.primaryButton, busy && styles.disabledButton]}
                   >
                     <Text style={styles.primaryButtonText}>PAUSAR</Text>
@@ -499,7 +315,7 @@ function BookReadingCenter({ book, onReload, onSessionStateChange }, ref) {
                     accessibilityLabel="Detener sesión de lectura"
                     accessibilityState={{ disabled: busy }}
                     disabled={busy}
-                    onPress={openStopActiveSession}
+                    onPress={requestStop}
                     style={[styles.secondaryButton, busy && styles.disabledButton]}
                   >
                     <Text style={styles.secondaryButtonText}>DETENER SESIÓN</Text>
@@ -532,8 +348,8 @@ function BookReadingCenter({ book, onReload, onSessionStateChange }, ref) {
       {tab === 'Notas' ? <PremiumCard><Text style={styles.sectionTitle}>Notas del libro</Text><Text style={styles.note}>{book.notas || 'Todavía no escribiste notas para este libro.'}</Text></PremiumCard> : null}
       {tab === 'Ficha' ? <PremiumCard><Text style={styles.sectionTitle}>Ficha técnica</Text><Text style={styles.rowText}>ISBN: {book.isbn || 'No registrado'}</Text><Text style={styles.rowText}>Autor: {book.autor || 'No registrado'}</Text><Text style={styles.rowText}>Páginas: {book.paginas_totales || 'No registradas'}</Text><Text style={styles.rowText}>Agregado: {dateLabel(String(book.fecha_agregado || '').slice(0, 10))}</Text><Text style={styles.rowText}>Estado: {book.estado}</Text></PremiumCard> : null}
 
-      <Modal visible={closeVisible} transparent animationType="slide" onRequestClose={() => setCloseVisible(false)}>
-        <View style={styles.overlay}><ScrollView style={styles.sheet}><Text style={styles.modalTitle}>Cerrar sesión</Text><Text style={styles.primary}>{book.titulo}</Text><Text style={styles.timer}>{timerDuration(elapsed)}</Text><Text style={styles.secondary}>Página inicial: {active?.pagina_inicio}</Text>
+      <Modal visible={closeVisible} transparent animationType="slide" onRequestClose={() => closeStopDialog()}>
+        <View style={styles.overlay}><ScrollView style={styles.sheet}><Text style={styles.modalTitle}>Cerrar sesión</Text><Text style={styles.primary}>{book.titulo}</Text><Text style={styles.timer}>{formatSessionTimer(elapsed)}</Text><Text style={styles.secondary}>Página inicial: {active?.pagina_inicio}</Text>
           {isLongSessionDuration(elapsed) ? (
             <View style={styles.warningBox}>
               <Text style={styles.warningText}>{LONG_ACTIVE_SESSION_MESSAGE}</Text>
@@ -547,10 +363,10 @@ function BookReadingCenter({ book, onReload, onSessionStateChange }, ref) {
           ) : null}
           <Field label="Página final" value={finalPage} onChangeText={(value) => setFinalPage(value.replace(/\D/g, ''))} keyboardType="number-pad" />
           <Field label="Nota opcional" value={sessionNote} onChangeText={setSessionNote} multiline />
-          <Pressable onPress={saveActiveSession} style={styles.primaryButton}><Text style={styles.primaryButtonText}>GUARDAR SESION</Text></Pressable>
-          <Pressable onPress={continueReadingFromClose} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>SEGUIR LEYENDO</Text></Pressable>
-          {!isLongSessionDuration(elapsed) ? <Pressable onPress={() => locked(async () => { await completarSesionDespues(book.uuid, sessionNote); setCloseVisible(false); })} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>COMPLETAR DESPUES</Text></Pressable> : null}
-          <Pressable onPress={() => setCloseVisible(false)} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>CANCELAR CIERRE</Text></Pressable>
+          <Pressable onPress={saveActive} style={styles.primaryButton}><Text style={styles.primaryButtonText}>GUARDAR SESION</Text></Pressable>
+          <Pressable onPress={continueFromClose} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>SEGUIR LEYENDO</Text></Pressable>
+          {!isLongSessionDuration(elapsed) ? <Pressable onPress={completeLater} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>COMPLETAR DESPUES</Text></Pressable> : null}
+          <Pressable onPress={() => closeStopDialog()} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>CANCELAR CIERRE</Text></Pressable>
           <Pressable onPress={confirmDiscardActive} style={styles.secondaryButton}><Text style={[styles.secondaryButtonText, styles.danger]}>DESCARTAR SESIÓN</Text></Pressable>
         </ScrollView></View>
       </Modal>
@@ -625,5 +441,3 @@ const styles = StyleSheet.create({
   input: { minHeight: 48, paddingHorizontal: Theme.spacing.md, color: Theme.colors.textPrimary, backgroundColor: Theme.colors.surfaceElevated, borderWidth: 1, borderColor: Theme.colors.strokeStrong, borderRadius: Theme.radii.md, fontFamily: Theme.typography.families.interface },
   multiline: { minHeight: 88, paddingTop: Theme.spacing.md, textAlignVertical: 'top' },
 });
-
-export default forwardRef(BookReadingCenter);

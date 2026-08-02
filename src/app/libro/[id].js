@@ -37,6 +37,7 @@ import { Theme } from '../../constants/theme';
 import { PremiumButton, PremiumCard } from '../../components/PremiumUI';
 import BookReadingCenter from '../../components/BookReadingCenter';
 import { useKeyboardAwareScroll } from '../../hooks/useKeyboardAwareScroll';
+import { useReadingSessionController } from '../../hooks/useReadingSessionController';
 
 const ESTADOS = ['quiero leer', 'leyendo', 'terminado', 'abandonado'];
 const VALORACIONES = [1, 2, 3, 4, 5];
@@ -193,6 +194,7 @@ function CompactSessionController({
   busy,
   elapsedLabel,
   isPaused,
+  onLayout,
   onPause,
   onResume,
   onStop,
@@ -209,6 +211,7 @@ function CompactSessionController({
       testID="book-session-compact-controller"
       accessibilityRole="summary"
       accessibilityLabel={`${statusText}. Tiempo de lectura ${elapsedLabel}`}
+      onLayout={onLayout}
       style={[styles.sessionDock, { paddingBottom: Theme.spacing.md + safeBottom }]}
     >
       <View style={styles.sessionDockCopy}>
@@ -251,7 +254,6 @@ export default function LibroDetalleScreen() {
   const isProcessingTagsRef = useRef(false);
   const libroPersistidoRef = useRef(null);
   const centroLecturaYRef = useRef(0);
-  const readingCenterRef = useRef(null);
   const { id } = useLocalSearchParams();
   const router = useRouter();
   const [libro, setLibro] = useState(null);
@@ -262,13 +264,7 @@ export default function LibroDetalleScreen() {
   const [etiquetasAsignadas, setEtiquetasAsignadas] = useState(new Set());
   const [nuevaEtiqueta, setNuevaEtiqueta] = useState('');
   const [procesandoEtiquetas, setProcesandoEtiquetas] = useState(false);
-  const [readingSession, setReadingSession] = useState({
-    active: null,
-    busy: false,
-    elapsed: 0,
-    elapsedLabel: '00:00',
-    isPaused: false,
-  });
+  const [sessionDockHeight, setSessionDockHeight] = useState(0);
 
   const cargarLibro = useCallback(async (isActive = () => isMountedRef.current) => {
     if (isActive()) setLoading(true);
@@ -303,6 +299,7 @@ export default function LibroDetalleScreen() {
       if (isActive()) setLoading(false);
     }
   }, [id, router]);
+  const sessionController = useReadingSessionController(libro, { onReload: cargarLibro });
 
   useFocusEffect(useCallback(() => {
     let isMounted = true;
@@ -532,28 +529,8 @@ export default function LibroDetalleScreen() {
     );
   }
 
-  const actualizarEstadoSesionLectura = useCallback((estado) => {
-    setReadingSession(estado);
-  }, []);
-
   function verCentroLectura() {
     scrollRef.current?.scrollTo({ y: centroLecturaYRef.current, animated: true });
-  }
-
-  function iniciarSesionDesdeResumen() {
-    readingCenterRef.current?.startSession();
-  }
-
-  function pausarSesionDesdeControl() {
-    readingCenterRef.current?.pauseSession();
-  }
-
-  function reanudarSesionDesdeControl() {
-    readingCenterRef.current?.resumeSession();
-  }
-
-  function detenerSesionDesdeControl() {
-    readingCenterRef.current?.stopSession();
   }
 
   if (loading || !libro) {
@@ -561,12 +538,12 @@ export default function LibroDetalleScreen() {
   }
 
   const etiquetasAsignadasVisibles = etiquetas.filter((etiqueta) => etiquetasAsignadas.has(etiqueta.uuid));
-  const mostrarControlSesion = !editando && Boolean(readingSession.active);
+  const mostrarControlSesion = !editando && sessionController.hasActiveSession;
   const paddingInferiorContenido = (
     editando
       ? 164
       : mostrarControlSesion
-        ? 128 + safeAreaInsets.bottom
+        ? sessionDockHeight + Theme.spacing.lg
         : Theme.spacing.xxxl
   ) + (Platform.OS === 'android' ? keyboardHeight : 0);
 
@@ -672,10 +649,10 @@ export default function LibroDetalleScreen() {
             <PremiumCard style={styles.card}>
               <Text style={styles.sectionTitle}>Progreso</Text>
               <ProgressSummary libro={libro} />
-              {!readingSession.active ? (
+              {!sessionController.hasActiveSession ? (
                 <ReadingActionPanel
-                  busy={readingSession.busy}
-                  onStart={iniciarSesionDesdeResumen}
+                  busy={sessionController.busy}
+                  onStart={sessionController.start}
                   onViewCenter={verCentroLectura}
                 />
               ) : null}
@@ -691,10 +668,8 @@ export default function LibroDetalleScreen() {
               <Text style={styles.sectionTitle}>Centro de lectura</Text>
               <Text style={styles.sectionHelp}>Sesiones, fechas, historial y ritmo sin perder el contexto de este libro.</Text>
               <BookReadingCenter
-                ref={readingCenterRef}
                 book={libro}
-                onReload={cargarLibro}
-                onSessionStateChange={actualizarEstadoSesionLectura}
+                sessionController={sessionController}
               />
             </View>
             <PremiumCard style={styles.card}>
@@ -858,12 +833,13 @@ export default function LibroDetalleScreen() {
       </ScrollView>
       {mostrarControlSesion ? (
         <CompactSessionController
-          busy={readingSession.busy}
-          elapsedLabel={readingSession.elapsedLabel}
-          isPaused={readingSession.isPaused}
-          onPause={pausarSesionDesdeControl}
-          onResume={reanudarSesionDesdeControl}
-          onStop={detenerSesionDesdeControl}
+          busy={sessionController.busy}
+          elapsedLabel={sessionController.elapsedLabel}
+          isPaused={sessionController.isPaused}
+          onLayout={(event) => setSessionDockHeight(event.nativeEvent.layout.height)}
+          onPause={sessionController.pause}
+          onResume={sessionController.resume}
+          onStop={sessionController.requestStop}
           safeBottom={safeAreaInsets.bottom}
         />
       ) : null}
@@ -883,8 +859,6 @@ const styles = StyleSheet.create({
   screenEyebrow: { color: Theme.colors.textTertiary, fontFamily: Theme.typography.families.interfaceMedium, ...Theme.typography.label, textTransform: 'uppercase' },
   screenTitle: { marginTop: 2, color: Theme.colors.textPrimary, fontFamily: Theme.typography.families.interfaceSemiBold, ...Theme.typography.cardTitle },
   content: { alignItems: 'stretch', padding: Theme.spacing.lg, paddingBottom: 112 },
-  contentWithBottomAction: { paddingBottom: 188 },
-  editContent: { paddingBottom: 164 },
   cover: { width: 128, height: 192, borderRadius: Theme.radii.lg, backgroundColor: Theme.colors.surface, ...Theme.shadows.modal },
   placeholder: { alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: Theme.colors.stroke },
   heroCard: { width: '100%', padding: Theme.spacing.lg, marginBottom: Theme.spacing.lg },

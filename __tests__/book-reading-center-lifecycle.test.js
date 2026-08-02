@@ -2,6 +2,7 @@ import React from 'react';
 import { Alert } from 'react-native';
 import { act, fireEvent, render } from '@testing-library/react-native';
 import BookReadingCenter from '../src/components/BookReadingCenter';
+import { useReadingSessionController } from '../src/hooks/useReadingSessionController';
 import * as mockDatabase from '../src/database';
 
 jest.mock('../src/database', () => ({
@@ -87,6 +88,11 @@ function createActiveSession({ paused = false } = {}) {
   };
 }
 
+function ReadingCenterHarness({ book, onReload }) {
+  const sessionController = useReadingSessionController(book, { onReload });
+  return <BookReadingCenter book={book} sessionController={sessionController} />;
+}
+
 function enqueueLoad({ history = [], active = null } = {}) {
   const historyDeferred = deferred();
   const activeDeferred = deferred();
@@ -135,7 +141,7 @@ describe('BookReadingCenter lifecycle guards', () => {
 
   test('ignora una carga resuelta después del desmontaje sin mostrar errores tardíos', async () => {
     const load = enqueueLoad({ history: [createSession('ses-a', 'Nota tardía A')] });
-    const screen = await render(<BookReadingCenter book={createBook('book-a')} />);
+    const screen = await render(<ReadingCenterHarness book={createBook('book-a')} />);
 
     await screen.unmount();
     await load.resolve();
@@ -146,7 +152,7 @@ describe('BookReadingCenter lifecycle guards', () => {
 
   test('ignora un error de carga después del desmontaje', async () => {
     const load = enqueueLoad();
-    const screen = await render(<BookReadingCenter book={createBook('book-a')} />);
+    const screen = await render(<ReadingCenterHarness book={createBook('book-a')} />);
 
     await screen.unmount();
     await load.reject(new Error('fallo tardío'));
@@ -157,10 +163,10 @@ describe('BookReadingCenter lifecycle guards', () => {
 
   test('la última carga vigente gana cuando dos cargas se superponen', async () => {
     const loadA = enqueueLoad({ history: [createSession('ses-a', 'Nota antigua A')] });
-    const screen = await render(<BookReadingCenter book={createBook('book-a')} />);
+    const screen = await render(<ReadingCenterHarness book={createBook('book-a')} />);
     const loadB = enqueueLoad({ history: [createSession('ses-b', 'Nota vigente B')] });
 
-    await screen.rerender(<BookReadingCenter book={createBook('book-b')} />);
+    await screen.rerender(<ReadingCenterHarness book={createBook('book-b')} />);
     await loadB.resolve();
     await showHistory(screen);
     expect(screen.getByText('Nota vigente B')).toBeTruthy();
@@ -173,10 +179,10 @@ describe('BookReadingCenter lifecycle guards', () => {
 
   test('un error obsoleto no tapa una carga reciente exitosa', async () => {
     const loadA = enqueueLoad();
-    const screen = await render(<BookReadingCenter book={createBook('book-a')} />);
+    const screen = await render(<ReadingCenterHarness book={createBook('book-a')} />);
     const loadB = enqueueLoad({ history: [createSession('ses-b', 'B exitosa')] });
 
-    await screen.rerender(<BookReadingCenter book={createBook('book-b')} />);
+    await screen.rerender(<ReadingCenterHarness book={createBook('book-b')} />);
     await loadB.resolve();
     await showHistory(screen);
     await loadA.reject(new Error('fallo obsoleto A'));
@@ -188,7 +194,7 @@ describe('BookReadingCenter lifecycle guards', () => {
 
   test('un error vigente conserva el manejo de error actual', async () => {
     const load = enqueueLoad();
-    await render(<BookReadingCenter book={createBook('book-a')} />);
+    await render(<ReadingCenterHarness book={createBook('book-a')} />);
 
     await load.reject(new Error('fallo vigente'));
 
@@ -198,11 +204,11 @@ describe('BookReadingCenter lifecycle guards', () => {
 
   test('desmontar y remontar no comparte estado de vigencia entre instancias', async () => {
     const staleLoad = enqueueLoad({ history: [createSession('ses-a', 'Instancia vieja')] });
-    const first = await render(<BookReadingCenter book={createBook('book-a')} />);
+    const first = await render(<ReadingCenterHarness book={createBook('book-a')} />);
     await first.unmount();
 
     const freshLoad = enqueueLoad({ history: [createSession('ses-b', 'Instancia nueva')] });
-    const second = await render(<BookReadingCenter book={createBook('book-b')} />);
+    const second = await render(<ReadingCenterHarness book={createBook('book-b')} />);
     await freshLoad.resolve();
     await staleLoad.resolve();
     await showHistory(second);
@@ -213,7 +219,7 @@ describe('BookReadingCenter lifecycle guards', () => {
 
   test('una acción válida puede recargar la información vigente sin quedar bloqueada', async () => {
     const initialLoad = enqueueLoad({ history: [] });
-    const screen = await render(<BookReadingCenter book={createBook('book-a')} />);
+    const screen = await render(<ReadingCenterHarness book={createBook('book-a')} />);
     await initialLoad.resolve();
     const actionReload = enqueueLoad({ history: [createSession('ses-a', 'Recarga tras acción')] });
 
@@ -230,7 +236,7 @@ describe('BookReadingCenter lifecycle guards', () => {
 
   test('muestra controles separados para pausar y detener una sesión activa', async () => {
     const initialLoad = enqueueLoad({ active: createActiveSession() });
-    const screen = await render(<BookReadingCenter book={createBook('book-a')} />);
+    const screen = await render(<ReadingCenterHarness book={createBook('book-a')} />);
     await initialLoad.resolve();
 
     expect(screen.getByLabelText('Pausar sesión de lectura')).toBeTruthy();
@@ -242,7 +248,7 @@ describe('BookReadingCenter lifecycle guards', () => {
     const paused = createActiveSession({ paused: true });
     mockDatabase.pausarSesionLectura.mockResolvedValueOnce(paused);
     const initialLoad = enqueueLoad({ active: createActiveSession() });
-    const screen = await render(<BookReadingCenter book={createBook('book-a')} />);
+    const screen = await render(<ReadingCenterHarness book={createBook('book-a')} />);
     await initialLoad.resolve();
     const actionReload = enqueueLoad({ active: paused });
 
@@ -262,7 +268,7 @@ describe('BookReadingCenter lifecycle guards', () => {
     const resumed = createActiveSession();
     mockDatabase.reanudarSesionLectura.mockResolvedValueOnce(resumed);
     const initialLoad = enqueueLoad({ active: createActiveSession({ paused: true }) });
-    const screen = await render(<BookReadingCenter book={createBook('book-a')} />);
+    const screen = await render(<ReadingCenterHarness book={createBook('book-a')} />);
     await initialLoad.resolve();
 
     expect(screen.getByText('SESIÓN PAUSADA')).toBeTruthy();
@@ -285,7 +291,7 @@ describe('BookReadingCenter lifecycle guards', () => {
     const pauseOperation = deferred();
     mockDatabase.pausarSesionLectura.mockImplementationOnce(() => pauseOperation.promise);
     const initialLoad = enqueueLoad({ active: createActiveSession() });
-    const screen = await render(<BookReadingCenter book={createBook('book-a')} />);
+    const screen = await render(<ReadingCenterHarness book={createBook('book-a')} />);
     await initialLoad.resolve();
     const actionReload = enqueueLoad({ active: paused });
 

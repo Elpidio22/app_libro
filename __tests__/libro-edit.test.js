@@ -38,6 +38,8 @@ jest.mock('react-native-safe-area-context', () => ({
   }),
 }));
 
+const fs = require('fs');
+const path = require('path');
 const { act, fireEvent, render, waitFor } = require('@testing-library/react-native');
 const { Alert, Image } = require('react-native');
 const SQLite = require('expo-sqlite');
@@ -322,6 +324,21 @@ describe('edición de la ficha del libro', () => {
     expect(view.queryByText('Reanudar')).toBeNull();
   });
 
+  test('doble toque en iniciar sesion usa el bloqueo sincrónico del controlador compartido', async () => {
+    const view = await renderFicha();
+
+    await act(async () => {
+      fireEvent.press(view.getByText('Iniciar sesión de lectura'));
+      fireEvent.press(view.getByText('Iniciar sesión de lectura'));
+      await Promise.resolve();
+    });
+
+    await waitFor(async () => {
+      const db = await database.getDatabase();
+      await expect(db.getFirstAsync("SELECT COUNT(*) AS total FROM sesiones_lectura WHERE estado = 'activa'")).resolves.toMatchObject({ total: 1 });
+    });
+  });
+
   test('con sesion activa el controlador compacto pausa y abre el cierre', async () => {
     await database.iniciarSesionLectura('book-0001-test-uuid', 10);
     const view = await renderFicha();
@@ -344,7 +361,7 @@ describe('edición de la ficha del libro', () => {
     expect(view.getByText('Reanudar')).toBeTruthy();
 
     await presionarTexto(view, 'Detener');
-    await waitFor(() => expect(view.getByText('Cerrar sesión')).toBeTruthy());
+    await waitFor(() => expect(view.getByText(/Cerrar sesi/)).toBeTruthy());
   });
 
   test('con sesion pausada el controlador compacto reanuda sin crear otra sesion', async () => {
@@ -379,9 +396,29 @@ describe('edición de la ficha del libro', () => {
     await database.iniciarSesionLectura('book-0001-test-uuid', 10);
     const conSesion = await renderFicha();
     await waitFor(() => expect(conSesion.getByTestId('book-session-compact-controller')).toBeTruthy());
+    await act(async () => {
+      fireEvent(conSesion.getByTestId('book-session-compact-controller'), 'layout', {
+        nativeEvent: { layout: { height: 88 } },
+      });
+      await Promise.resolve();
+    });
     const scrollConSesion = conSesion.getByTestId('book-detail-scroll');
     expect(scrollConSesion.props.contentContainerStyle).toEqual(expect.arrayContaining([
-      expect.objectContaining({ paddingBottom: 140 }),
+      expect.objectContaining({ paddingBottom: 104 }),
     ]));
+  });
+
+  test('la arquitectura compartida no conserva ref imperativa ni copia sincronizada de sesión', () => {
+    const repoRoot = path.resolve(__dirname, '..');
+    const detailSource = fs.readFileSync(path.join(repoRoot, 'src/app/libro/[id].js'), 'utf8');
+    const centerSource = fs.readFileSync(path.join(repoRoot, 'src/components/BookReadingCenter.js'), 'utf8');
+
+    expect(detailSource).not.toContain('readingCenterRef');
+    expect(detailSource).not.toContain('readingSession');
+    expect(detailSource).not.toContain('onSessionStateChange');
+    expect(centerSource).not.toContain('useImperativeHandle');
+    expect(centerSource).not.toContain('forwardRef');
+    expect(centerSource).not.toContain('onSessionStateChange');
+    expect(centerSource).toContain('sessionController');
   });
 });
