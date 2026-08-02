@@ -22,39 +22,86 @@ Evidencia:
 - Libro sintético de prueba eliminado por UI segura.
 - Producción y Dev intactas.
 
-Próximo paquete:
-
-- WP-12 — Acción principal y jerarquía visual del detalle del libro.
-
 ## UX-003 — La acción principal del detalle no coincidía con la acción real
 
 Estado: implementado en WP-12; pendiente de validación física.
 
 Evidencia:
 
-- Rama: `fix/wp-12-book-detail-primary-action`.
+- Rama funcional: `fix/wp-12-book-detail-primary-action`.
 - Commit funcional: `3ca2533 fix: alinear acción principal del detalle con las sesiones`.
+- Auditoría posterior: `abb5dd3 docs: verificar arquitectura posterior a WP-12`.
+- Consolidación arquitectónica: `5b8ffab refactor: unificar control de sesiones en detalle y centro`.
+- Gate posterior: WP-12I con veredicto `VERDE`.
 - La barra fija anterior fue eliminada.
-- `Iniciar sesión de lectura` ahora ejecuta el flujo real existente del Centro de lectura.
+- `Iniciar sesión de lectura` ejecuta el flujo real existente del Centro de lectura.
 - `Ver centro de lectura` queda separado como navegación secundaria por scroll.
 - Se preserva la lógica de sesiones de WP-11.
-- Tests: 16 suites y 275 tests aprobados.
+- Tests dirigidos WP-12I: 4 suites y 118 tests aprobados.
+- Suite completa WP-12I: 16 suites y 277 tests aprobados.
 - Lint: aprobado.
+- Typecheck: aprobado con alcance limitado para `.js`.
 - `git diff --check`: aprobado.
 
 ## UI-005 — La barra fija inferior dominaba y podía tapar contenido
 
-Estado: implementado en WP-12; pendiente de validación física.
+Estado: implementado en WP-12 y consolidado en WP-12H; pendiente de validación física.
 
 Evidencia:
 
-- Rama: `fix/wp-12-book-detail-primary-action`.
-- Commit funcional: `3ca2533 fix: alinear acción principal del detalle con las sesiones`.
+- Rama funcional WP-12: `fix/wp-12-book-detail-primary-action`.
+- Commit funcional WP-12: `3ca2533 fix: alinear acción principal del detalle con las sesiones`.
+- Rama de consolidación: `refactor/wp-12h-session-architecture`.
+- Commit funcional WP-12H: `5b8ffab refactor: unificar control de sesiones en detalle y centro`.
+- Gate WP-12I: `VERDE`.
 - La acción primaria se integró dentro del bloque de Progreso cuando no hay sesión activa.
 - Durante una sesión activa o pausada se muestra un controlador compacto inferior.
-- El contenido agrega compensación inferior dinámica y respeta safe area.
+- La compensación inferior ya no usa el fijo `128`; usa altura medida por `onLayout`.
+- El safe area se aplica dentro del controlador compacto y no se suma dos veces manualmente al contenido.
 - Las acciones táctiles mantienen tamaño mínimo de 44 px.
+- Falta validación física en Dev para confirmar contenido largo, teclado real, fontScale y sensación táctil.
 
-Próximo paquete:
+## ARCH-001 — Estado visual de sesión duplicado entre detalle y Centro de lectura
 
-- WP-12A — Compilación e instalación de Dev para validación funcional y visual en dispositivo.
+Estado: corregido en WP-12H.
+
+Evidencia:
+
+- Commit funcional: `5b8ffab refactor: unificar control de sesiones en detalle y centro`.
+- El detalle y `BookReadingCenter` consumen una única instancia de `useReadingSessionController`.
+- Se eliminó la copia local `readingSession`.
+- Se eliminó `onSessionStateChange`.
+- WP-12I confirmó una sola fuente visual por pantalla.
+
+## ARCH-002 — Comunicación imperativa y sincronización manual entre detalle y Centro
+
+Estado: corregido en WP-12H.
+
+Evidencia:
+
+- Commit funcional: `5b8ffab refactor: unificar control de sesiones en detalle y centro`.
+- Se eliminaron `readingCenterRef`, `forwardRef` y `useImperativeHandle`.
+- La API actual es explícita: `<BookReadingCenter book={libro} sessionController={sessionController} />`.
+- WP-12I confirmó ausencia de refs imperativas en `src`.
+
+## TECH-001 — Código y estilos obsoletos posteriores a WP-12
+
+Estado: corregido en WP-12H.
+
+Evidencia:
+
+- Commit funcional: `5b8ffab refactor: unificar control de sesiones en detalle y centro`.
+- Se retiraron `contentWithBottomAction` y `editContent`.
+- WP-12I no encontró restos funcionales activos de la barra inferior anterior.
+
+## Próximo paquete
+
+WP-12A — Build e instalación controlada exclusivamente en Dev para validación funcional y visual en dispositivo.
+
+Condiciones:
+
+- Dev es la única variante autorizada.
+- Preview, Producción y Scanner Test no están autorizadas.
+- Verificar package `com.elpidioluna.mibiblioteca.dev` antes de instalar.
+- No reutilizar el `android/` de Scanner Test sin regeneración o aislamiento explícito.
+- No instalar nada sin checkpoint humano previo.

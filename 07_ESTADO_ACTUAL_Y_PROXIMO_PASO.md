@@ -2,11 +2,19 @@
 
 ## Estado actual
 
-WP-12H fue implementado con validación automatizada. La validación física queda pendiente.
+WP-12I fue completado como gate arquitectónico posterior a WP-12H.
+
+Veredicto:
+
+- `VERDE — WP-12A autorizado`.
 
 Rama:
 
-- `refactor/wp-12h-session-architecture`
+- `audit/wp-12i-post-consolidation-gate`
+
+SHA auditado:
+
+- `c5a702e75238c969fb62b60df3bf81ee3a296f5f`
 
 Commits relevantes:
 
@@ -15,45 +23,71 @@ Commits relevantes:
 - `2004e4b docs: cerrar validación física de WP-11`
 - `3ca2533 fix: alinear acción principal del detalle con las sesiones`
 - `2c27977 docs: registrar resultado de WP-12`
-- `abb5dd3 docs: auditar arquitectura posterior a WP-12`
+- `abb5dd3 docs: verificar arquitectura posterior a WP-12`
 - `5b8ffab refactor: unificar control de sesiones en detalle y centro`
+- `c5a702e docs: registrar consolidación arquitectónica de WP-12H`
 
-Validaciones automatizadas de WP-12H:
+Validaciones de WP-12I:
 
-- Tests dirigidos: 3 suites y 111 tests aprobados.
+- Pruebas dirigidas: 4 suites y 118 tests aprobados.
 - Suite completa: 16 suites y 277 tests aprobados.
 - Lint: aprobado.
 - TypeScript: `npx tsc --noEmit` aprobado; los archivos `.js` no quedan completamente cubiertos por el alcance actual de `tsconfig.json`.
 - `git diff --check`: aprobado.
 
-Resultado funcional de WP-12H:
+Resultado del gate:
 
-- La ficha premium y el Centro de lectura comparten una única instancia de `useReadingSessionController`.
-- Se eliminó la comunicación imperativa mediante `readingCenterRef`, `forwardRef` y `useImperativeHandle`.
-- Se eliminó la copia local duplicada `readingSession` y el callback manual `onSessionStateChange`.
-- Inicio, pausa, reanudación y detención usan el mismo controlador compartido.
-- El cronómetro queda centralizado en el hook compartido.
-- La compensación inferior del controlador compacto usa altura medida por `onLayout`.
-- Se retiraron estilos obsoletos posteriores a la barra fija antigua.
-- Se preservan FEATURE-002, UI-001, WP-11, WP-12 y toda la persistencia vigente.
+- Una sola instancia productiva de `useReadingSessionController` por pantalla de detalle.
+- Una sola fuente visual de sesión por pantalla.
+- Un solo cronómetro real de sesión.
+- Sin `readingCenterRef`.
+- Sin `forwardRef`.
+- Sin `useImperativeHandle`.
+- Sin `onSessionStateChange`.
+- Sin estado local duplicado `readingSession`.
+- Inicio, pausa, reanudación y detención pasan por el controlador compartido.
+- El detalle no escribe sesiones directamente.
+- El bloqueo sincrónico `busyRef.current` cubre las acciones de sesión.
+- Desmontaje, cambio de libro y respuestas asincrónicas antiguas están protegidos por `mountedRef` y `loadGenerationRef`.
+- La compensación inferior usa altura real medida por `onLayout`.
+- El safe area no se suma dos veces manualmente al contenido.
+- No quedan restos funcionales activos de la barra anterior.
 
-IDs:
+## Variantes
 
-- `BUG-005` sigue resuelto en WP-11.
-- `UX-003` sigue implementado en WP-12; pendiente de validación física posterior.
-- `UI-005` queda consolidado arquitectónicamente en WP-12H; pendiente de validación física posterior.
-- `ARCH-001` corregido en WP-12H.
-- `ARCH-002` corregido en WP-12H.
-- `TECH-001` corregido en WP-12H.
+| Variante | Nombre visible | Perfil | Package | Estado |
+|---|---|---|---|---|
+| Producción | `Mi Biblioteca` | `production` | `com.elpidioluna.mibiblioteca` | bloqueada para pruebas |
+| Dev | `Mi Biblioteca Dev` | `development` | `com.elpidioluna.mibiblioteca.dev` | única autorizada para WP-12A |
+| Preview/Prueba | `Mi Biblioteca Prueba` | `preview` | `com.elpidioluna.mibiblioteca.preview` | bloqueada para WP-12A |
+| Scanner Test | `Mi Biblioteca Scanner Test` | `scannertest` | `com.elpidioluna.mibiblioteca.scannertest` | bloqueada para WP-12A |
+
+Observación operativa:
+
+- El directorio `android/` versionado contiene `applicationId 'com.elpidioluna.mibiblioteca.scannertest'`.
+- WP-12A debe verificar explícitamente que el artefacto generado sea Dev antes de instalar.
+
+## APK y aplicaciones
+
+Durante WP-12I:
+
+- No se generó APK.
+- No se instaló APK.
+- No se usó ADB.
+- No se abrió Producción.
+- No se abrió Dev.
+- No se abrió Preview.
+- No se abrió Scanner Test.
 
 ## Próximo paso
 
-WP-12I — Gate arquitectónico breve posterior a la consolidación.
+WP-12A — Build e instalación controlada exclusivamente en Dev para validación funcional y visual en dispositivo.
 
 Alcance preliminar:
 
-- auditar que la consolidación de WP-12H no reintrodujo acoplamiento oculto;
-- confirmar que no existen temporizadores paralelos ni estados visuales duplicados;
-- revisar el comportamiento del controlador compacto con contenido largo y teclado;
-- decidir si la rama está lista para validación física;
-- no instalar Preview, Dev ni Producción sin checkpoint explícito.
+- construir únicamente Dev;
+- verificar package `com.elpidioluna.mibiblioteca.dev`;
+- no tocar Preview, Producción ni Scanner Test;
+- instalar solo con checkpoint humano;
+- validar ficha premium, acción principal, controlador compacto, pausa, reanudación, detención, teclado y contenido largo;
+- confirmar que FEATURE-002, UI-001, WP-11, WP-12 y WP-12H siguen funcionando en dispositivo.
